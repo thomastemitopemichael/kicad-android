@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 18:09:33 +0100
+Subject: [PATCH] Android: load the footprint libraries only when a PCB screen
+ needs them
+
+---
+ kicad/kicad_manager_frame.cpp |  4 ++++
+ pcbnew/pcbnew.cpp             | 14 ++++++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/kicad/kicad_manager_frame.cpp b/kicad/kicad_manager_frame.cpp
+index e86eba67..42336d0a 100644
+--- a/kicad/kicad_manager_frame.cpp
++++ b/kicad/kicad_manager_frame.cpp
+@@ -590,8 +590,12 @@ void KICAD_MANAGER_FRAME::PreloadAllLibraries()
+                 KIFACE *schface = Kiway().KiFACE( KIWAY::FACE_SCH );
+                 schface->PreloadLibraries( &Kiway() );
+ 
++#ifndef __ANDROID__
++                // Android: the footprint libraries are large and a tablet is short of memory,
++                // so they are loaded when a PCB screen is first opened.
+                 KIFACE *pcbface = Kiway().KiFACE( KIWAY::FACE_PCB );
+                 pcbface->PreloadLibraries( &Kiway() );
++#endif
+ 
+                 Pgm().PreloadDesignBlockLibraries( &Kiway() );
+             } );
+diff --git a/pcbnew/pcbnew.cpp b/pcbnew/pcbnew.cpp
+index a00b084e..88e454d9 100644
+--- a/pcbnew/pcbnew.cpp
++++ b/pcbnew/pcbnew.cpp
+@@ -334,6 +334,20 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
+ 
+     wxWindow* CreateKiWindow( wxWindow* aParent, int aClassId, KIWAY* aKiway, int aCtlBits = 0 ) override
+     {
++#ifdef __ANDROID__
++        // The project manager does not preload footprints here, so start when a screen that
++        // lists them is first opened.  A repeat call is harmless.
++        if( aClassId == FRAME_PCB_EDITOR || aClassId == FRAME_FOOTPRINT_EDITOR
++                || aClassId == FRAME_FOOTPRINT_VIEWER || aClassId == FRAME_FOOTPRINT_CHOOSER )
++        {
++            wxTheApp->CallAfter(
++                    [this, aKiway]()
++                    {
++                        PreloadLibraries( aKiway );
++                    } );
++        }
++#endif
++
+         switch( aClassId )
+         {
+         case FRAME_PCB_EDITOR:
+-- 
+2.43.0
+
