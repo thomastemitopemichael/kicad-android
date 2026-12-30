@@ -1,0 +1,45 @@
+From b8438b2d802923e1847e18b07dd825dca9126f7a Mon Sep 17 00:00:00 2001
+From: ci <ci@localhost>
+Date: Wed, 30 Dec 2026 13:44:51 +0100
+Subject: [PATCH] Qt Android: apply the user's interface size
+
+---
+ src/qt/app.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/qt/app.cpp b/src/qt/app.cpp
+index 903675d..48a34ed 100644
+--- a/src/qt/app.cpp
++++ b/src/qt/app.cpp
+@@ -13,6 +13,7 @@
+ #include "wx/private/init.h"
+ #include "wx/qt/private/utils.h"
+ #include "wx/qt/private/converter.h"
++#include <QtCore/QFile>
+ #include <QtCore/QStringList>
+ #include <QtWidgets/QApplication>
+ #include <QtGui/QInputMethod>
+@@ -64,6 +65,20 @@ bool wxApp::Initialize( int& argc_, wxChar** argv_ )
+     // of the QApplication object. In addition, argc must be greater than zero and argv must
+     // contain at least one valid character string.
+ 
++#ifdef __ANDROID__
++    // Interface size chosen by the user, as a percentage in $HOME/ui-scale.  Qt reads the
++    // scale factor when the application object is created.
++    QFile scaleFile(qEnvironmentVariable("HOME") + "/ui-scale");
++
++    if ( scaleFile.open(QIODevice::ReadOnly) )
++    {
++        const int percent = scaleFile.readAll().trimmed().toInt();
++
++        if ( percent >= 40 && percent <= 130 )
++            qputenv("QT_SCALE_FACTOR", QByteArray::number(percent / 100.0));
++    }
++#endif
++
+     m_qtApplication.reset(new QApplication(argc_, argvA));
+ 
+     if ( m_qtApplication->platformName() == "xcb" )
+-- 
+2.43.0
+

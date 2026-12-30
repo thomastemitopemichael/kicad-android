@@ -115,10 +115,17 @@ jobs:
           scripts/build-kicad-android.sh
 
       - name: Package APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.android
-          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test build"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::KEYSTORE_B64 is not set: one-time key, the next update will need an uninstall"
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test build"
+          fi
           scripts/build-kicad-apk.sh
 
       - uses: actions/cache/save@v4

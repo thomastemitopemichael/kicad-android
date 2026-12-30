@@ -1,0 +1,71 @@
+From f5b019be3ef801cb1b112fef10351d26ec4f037b Mon Sep 17 00:00:00 2001
+From: ci <ci@localhost>
+Date: Wed, 30 Dec 2026 13:44:51 +0100
+Subject: [PATCH] Android: Size menu in the project manager (40-130%)
+
+---
+ kicad/menubar.cpp | 41 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 41 insertions(+)
+
+diff --git a/kicad/menubar.cpp b/kicad/menubar.cpp
+index bd8f903..39efb71 100644
+--- a/kicad/menubar.cpp
++++ b/kicad/menubar.cpp
+@@ -40,6 +40,10 @@
+ #include "kicad_id.h"
+ #include <widgets/wx_menubar.h>
+ #include <wx/dir.h>
++#include <wx/ffile.h>
++#include <wx/filefn.h>
++#include <wx/menu.h>
++#include <wx/msgdlg.h>
+ #include <wx/utils.h>
+ #include <local_history.h>
+ 
+@@ -287,6 +291,43 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
+     menuBar->Append( viewMenu,  _( "&View" ) );
+     menuBar->Append( toolsMenu, _( "&Tools" ) );
+     menuBar->Append( prefsMenu, _( "&Preferences" ) );
++
++#ifdef __ANDROID__
++    // Interface size, applied when the app next starts (read by wxApp::Initialize in wxQt)
++    wxString home;
++    wxGetEnv( wxT( "HOME" ), &home );
++    const wxString scaleFile = home + wxT( "/ui-scale" );
++    long           current = 100;
++    wxString       saved;
++
++    if( wxFileExists( scaleFile ) && wxFFile( scaleFile, wxT( "r" ) ).ReadAll( &saved ) )
++        saved.Trim().ToLong( &current );
++
++    wxMenu* sizeMenu = new wxMenu;
++
++    for( int percent : { 40, 50, 60, 70, 85, 100, 115, 130 } )
++    {
++        wxMenuItem* item = sizeMenu->AppendRadioItem( wxID_ANY,
++                                                      wxString::Format( wxT( "%d%%" ), percent ) );
++        item->Check( percent == current );
++
++        sizeMenu->Bind( wxEVT_MENU,
++                [this, scaleFile, percent]( wxCommandEvent& )
++                {
++                    wxFFile file( scaleFile, wxT( "w" ) );
++
++                    if( file.IsOpened() && file.Write( wxString::Format( wxT( "%d" ), percent ) ) )
++                    {
++                        wxMessageBox( _( "Close KiCad completely and open it again to use the "
++                                         "new size." ),
++                                      _( "Interface Size" ), wxOK, this );
++                    }
++                },
++                item->GetId() );
++    }
++
++    menuBar->Append( sizeMenu, _( "&Size" ) );
++#endif
+     AddStandardHelpMenu( menuBar );
+ 
+     SetMenuBar( menuBar );
+-- 
+2.43.0
+
