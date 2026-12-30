@@ -8,7 +8,7 @@ source "$(dirname "$0")/env.sh"
 SRC="$KA_ROOT/kicad"
 BUILD="$KA_ROOT/build/kicad-android"
 DEPS="$KA_ROOT/deps/vcpkg_installed/arm64-android"
-HOSTDEPS="$KA_ROOT/deps/vcpkg_installed/arm64-osx"
+HOSTDEPS="$KA_ROOT/deps/vcpkg_installed/$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)-osx"
 WX="$KA_ROOT/build/install/android"
 
 # lemon generates parsers during the build, so it must run on the host

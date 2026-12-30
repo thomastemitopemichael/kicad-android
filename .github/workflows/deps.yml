@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   deps:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # Apple-silicon runners were not being assigned
     timeout-minutes: 350
     env:
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
