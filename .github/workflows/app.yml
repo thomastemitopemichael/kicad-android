@@ -1,0 +1,133 @@
+# Stage 2: build the KiCad app. Run after "Build Android dependencies" has succeeded.
+# If a run times out, run it again: compiled files are reused through ccache.
+name: Build KiCad app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/**"]
+    paths: [".github/workflows/app.yml", "patches/**", "android/**", "scripts/build-kicad-*.sh", "scripts/build-wxqt-android.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      VCPKG_FORCE_SYSTEM_BINARIES: "1"
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_MAXSIZE: 5G
+      KA_BUILD_TYPE: Release
+      KA_ROUTERS: "0"
+      KA_APP_ID: io.github.thomastemitopemichael.kicadandroid
+      KA_APP_LABEL: KiCad Test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf autoconf-archive automake libtool libltdl-dev bison flex gperf pkgconf nasm ninja-build ccache xxd
+          mkdir -p toolchain/autotools/bin
+          ln -sf /usr/bin/pkgconf toolchain/autotools/bin/pkgconf
+          echo "KA_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          python3 -m venv toolchain/venv
+          toolchain/venv/bin/pip install "cmake>=4.4,<4.5" aqtinstall
+          echo "$PWD/toolchain/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install Android SDK parts
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-35" "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0" > /dev/null || true
+          test -f "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
+
+      - name: Install Qt 6.12.0
+        run: |
+          aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O toolchain/qt
+          aqt list-qt all_os android --modules 6.12.0 android_arm64_v8a || true
+          aqt install-qt all_os android 6.12.0 android_arm64_v8a -m qtwebview -O toolchain/qt
+
+      - name: Fetch and patch sources
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+          fetch() {  # directory url revision
+            git init -q "$1"
+            git -C "$1" fetch -q --depth 1 "$2" "$3"
+            git -C "$1" checkout -q -b kicad-android FETCH_HEAD
+          }
+          fetch kicad https://github.com/KiCad/kicad-source-mirror 113c71d59d19b2d92775118d8f38393227af6de4
+          fetch toolchain/wxWidgets https://github.com/wxWidgets/wxWidgets 73d90e3fd20f92c7b5c7cf04cc1e0567913e53ce
+          fetch toolchain/qtbase-src https://github.com/qt/qtbase 025bdad181de241e81bf853c8a2d7bf3d19261a9
+          fetch toolchain/gl4es https://github.com/ptitSeb/gl4es bc4314d8369f169d3fa81c5ed1b46b3dba4e74a5
+          git -C toolchain/wxWidgets submodule update --init --recursive --depth 1
+          git -C kicad am -q "$PWD"/patches/kicad/*.patch
+          git -C toolchain/wxWidgets am -q "$PWD"/patches/wxwidgets/*.patch
+          git -C toolchain/qtbase-src am -q "$PWD"/patches/qtbase/*.patch
+
+      - name: Set up vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg toolchain/vcpkg
+          toolchain/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          mkdir -p vcpkg-cache
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-linux-
+
+      - name: Restore libraries
+        run: scripts/build-deps.sh --clean-buildtrees-after-build --clean-packages-after-build
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-
+
+      - name: Build wxWidgets, Qt plugin and 3D library
+        run: |
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          scripts/build-wxqt-android.sh
+          scripts/build-qtforandroid.sh
+          scripts/build-gl4es.sh
+
+      - name: Build KiCad
+        timeout-minutes: 280
+        run: |
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          scripts/build-kicad-android.sh
+
+      - name: Package APK
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test build"
+          scripts/build-kicad-apk.sh
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kicad-test-apk
+          path: build/KiCad-debug.apk

@@ -71,8 +71,11 @@ fi
 # as an asset tree extracted on first use, the native side as jniLibs (added after androiddeployqt,
 # so Qt never loads them into KiCad's process; only the ":router" process does)
 PYRT="$KA_ROOT/build/python-android/apk"
-[ -f "$PYRT/jni/libkrtrunner.so" ] || "$KA_ROOT/scripts/build-python-android.sh"
-cp -R "$PYRT/assets/python-router" "$OUT/assets/python-router"
+# KA_ROUTERS=0 leaves both autorouters out (their toolchains are not set up on CI yet)
+if [ "${KA_ROUTERS:-1}" != 0 ]; then
+    [ -f "$PYRT/jni/libkrtrunner.so" ] || "$KA_ROOT/scripts/build-python-android.sh"
+    cp -R "$PYRT/assets/python-router" "$OUT/assets/python-router"
+fi
 
 # Qt binary patch: no full backing-store image copy per widget flush (scripts/patch-qtgui.sh)
 "$KA_ROOT/scripts/patch-qtgui.sh"
@@ -148,6 +151,11 @@ grep -A2 '<array name="qt_libs">' "$LIBSXML" | grep -q "$ABI;kimalloc"
 # Legacy storage permissions only apply below Android 11/13; newer ones use MANAGE_EXTERNAL_STORAGE
 perl -pi -e 's|(android:name="android.permission.READ_EXTERNAL_STORAGE")|$1 android:maxSdkVersion="32"|; s|(android:name="android.permission.WRITE_EXTERNAL_STORAGE")|$1 android:maxSdkVersion="29"|' "$OUT/AndroidManifest.xml"
 
+# Android 10: without this, shared Documents fails with "Permission denied"
+grep -q 'android:requestLegacyExternalStorage=' "$OUT/AndroidManifest.xml" || \
+    perl -0pi -e 's|(<application\b)|$1 android:requestLegacyExternalStorage="true"|' "$OUT/AndroidManifest.xml"
+grep -q 'android:requestLegacyExternalStorage="true"' "$OUT/AndroidManifest.xml"
+
 # App icon (resources come from android/package/res; see android/icon for the sources)
 grep -q 'android:icon=' "$OUT/AndroidManifest.xml" || \
     perl -0pi -e 's|(<application\b)|$1 android:icon="\@mipmap/ic_launcher"|' "$OUT/AndroidManifest.xml"
@@ -182,7 +190,7 @@ grep -q "^qtAndroidDir=$QT_JAVA\$" "$OUT/gradle.properties"
 
 # The router process: RouterService (android:process=":router") runs KiCadRoutingTools' steps,
 # a foreground service so a long route survives the app going to the background
-cp "$PYRT"/jni/*.so "$OUT/libs/$ABI/"
+[ "${KA_ROUTERS:-1}" = 0 ] || cp "$PYRT"/jni/*.so "$OUT/libs/$ABI/"
 ROUTER_CLASSES="$KA_ROOT/build/router-classes"
 rm -rf "$ROUTER_CLASSES" && mkdir -p "$ROUTER_CLASSES"
 "$JAVA_HOME/bin/javac" --release 11 -nowarn -cp "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" \
@@ -200,8 +208,10 @@ grep -q 'ignoreAssetsPattern' "$OUT/build.gradle" || \
 grep -q 'ignoreAssetsPattern' "$OUT/build.gradle"
 
 # Integrated autorouter (Freerouting's core plus its driver; scripts/build-autorouter.sh)
-[ -f "$KA_ROOT/build/autorouter/autorouter.jar" ] || "$KA_ROOT/scripts/build-autorouter.sh"
-cp "$KA_ROOT/build/autorouter/autorouter.jar" "$OUT/libs/autorouter.jar"
+if [ "${KA_ROUTERS:-1}" != 0 ]; then
+    [ -f "$KA_ROOT/build/autorouter/autorouter.jar" ] || "$KA_ROOT/scripts/build-autorouter.sh"
+    cp "$KA_ROOT/build/autorouter/autorouter.jar" "$OUT/libs/autorouter.jar"
+fi
 
 GRADLE_TASK=assembleDebug
 [ "${KICAD_APK_MODE:-debug}" = release ] && GRADLE_TASK=assembleRelease
