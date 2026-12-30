@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 18:07:52 +0100
+Subject: [PATCH] Android: keep a recovery copy when the app leaves the
+ foreground
+
+Android may kill a background app without notice, and the autosave debounce
+timer does not run while suspended.  Snapshot open editors as soon as the app
+stops being active.  Also disable libgit2's ownership check, which does not fit
+shared storage, so that local history can be opened there.
+---
+ common/eda_base_frame.cpp                | 20 ++++++++++++++++++++
+ common/git/libgit_backend.cpp            |  6 ++++++
+ libs/kiplatform/CMakeLists.txt           |  4 ++--
+ libs/kiplatform/include/kiplatform/app.h | 14 ++++++++++++++
+ libs/kiplatform/os/android/app.cpp       | 17 +++++++++++++++++
+ 5 files changed, 59 insertions(+), 2 deletions(-)
+
+diff --git a/common/eda_base_frame.cpp b/common/eda_base_frame.cpp
+index 908eb4bc..cdf66830 100644
+--- a/common/eda_base_frame.cpp
++++ b/common/eda_base_frame.cpp
+@@ -175,6 +175,26 @@ void EDA_BASE_FRAME::commonInit( FRAME_T aFrameType )
+     KIPLATFORM::UI::SetWMClass( this, Pgm().GetDesktopAppId() );
+ 
+     initExitKey();
++
++#ifdef __ANDROID__
++    // Android can kill a backgrounded app at any time, and the debounce timer does not run
++    // while the app is suspended, so write the recovery snapshot right away.
++    KIPLATFORM::APP::OnEnterBackground( GetHandle(),
++            [this]()
++            {
++                if( m_isClosing || !m_supportsAutoSave || !isAutoSaveRequired() || GetAutoSaveInterval() <= 0 )
++                    return;
++
++                // Don't let an active tool defer this one: there may be no later chance.
++                m_autoSaveDeferredSince = wxDateTime::Now() - wxTimeSpan::Days( 1 );
++
++                m_autoSaveTimer->Stop();
++                m_autoSavePending = false;
++
++                if( doAutoSave() )
++                    Kiway().LocalHistory().WaitForPendingSave();
++            } );
++#endif
+ }
+ 
+ 
+diff --git a/common/git/libgit_backend.cpp b/common/git/libgit_backend.cpp
+index 3cfa8c5c..96b52913 100644
+--- a/common/git/libgit_backend.cpp
++++ b/common/git/libgit_backend.cpp
+@@ -56,6 +56,12 @@ void LIBGIT_BACKEND::Init()
+ {
+     git_libgit2_init();
+ 
++#ifdef __ANDROID__
++    // Shared storage reports files as owned by the system rather than by the app, so the
++    // ownership check would refuse to open the local history of any project kept there.
++    git_libgit2_opts( GIT_OPT_SET_OWNER_VALIDATION, 0 );
++#endif
++
+     KIGIT::SetRememberedSSHKeyStore(
+             wxFileName( PATHS::GetUserCachePath(), wxS( "git_ssh_keys.json" ) ).GetFullPath() );
+     KIGIT::SetDerivedPublicKeyFolder( wxFileName( PATHS::GetUserCachePath(), wxS( "ssh_public_keys" ) ).GetFullPath() );
+diff --git a/libs/kiplatform/CMakeLists.txt b/libs/kiplatform/CMakeLists.txt
+index 6b915105..82af1408 100644
+--- a/libs/kiplatform/CMakeLists.txt
++++ b/libs/kiplatform/CMakeLists.txt
+@@ -116,8 +116,8 @@ elseif( ANDROID )
+         os/unix/sysinfo.cpp
+         )
+ 
+-    find_package( Qt6 REQUIRED COMPONENTS Core )
+-    list( APPEND PLATFORM_LIBS Qt6::Core log android )
++    find_package( Qt6 REQUIRED COMPONENTS Core Gui Widgets )
++    list( APPEND PLATFORM_LIBS Qt6::Core Qt6::Gui Qt6::Widgets log android )
+ elseif( UNIX )
+     list( APPEND PLATFORM_SRCS
+         os/unix/app.cpp
+diff --git a/libs/kiplatform/include/kiplatform/app.h b/libs/kiplatform/include/kiplatform/app.h
+index 2ddeae75..858ed928 100644
+--- a/libs/kiplatform/include/kiplatform/app.h
++++ b/libs/kiplatform/include/kiplatform/app.h
+@@ -24,6 +24,10 @@
+ class wxString;
+ class wxWindow;
+ 
++#ifdef __ANDROID__
++#include <functional>
++#endif
++
+ namespace KIPLATFORM
+ {
+     namespace APP
+@@ -36,6 +40,16 @@ namespace KIPLATFORM
+          */
+         bool Init();
+ 
++#ifdef __ANDROID__
++        /**
++         * Call @a aCallback when the app is leaving the foreground.  Android may kill a
++         * background app without any further notice.
++         *
++         * @param aWidget is the QWidget owning the callback; destroying it removes the callback.
++         */
++        void OnEnterBackground( void* aWidget, std::function<void()> aCallback );
++#endif
++
+         void EnableDarkMode( bool aForce );
+ 
+         /**
+diff --git a/libs/kiplatform/os/android/app.cpp b/libs/kiplatform/os/android/app.cpp
+index 0ccfd88f..ab294921 100644
+--- a/libs/kiplatform/os/android/app.cpp
++++ b/libs/kiplatform/os/android/app.cpp
+@@ -25,6 +25,9 @@
+ 
+ #include <wx/string.h>
+ 
++#include <QGuiApplication>
++#include <QWidget>
++
+ 
+ bool KIPLATFORM::APP::Init()
+ {
+@@ -32,6 +35,20 @@ bool KIPLATFORM::APP::Init()
+ }
+ 
+ 
++void KIPLATFORM::APP::OnEnterBackground( void* aWidget, std::function<void()> aCallback )
++{
++    if( !qApp || !aWidget )
++        return;
++
++    QObject::connect( qApp, &QGuiApplication::applicationStateChanged, static_cast<QWidget*>( aWidget ),
++                      [aCallback]( Qt::ApplicationState aState )
++                      {
++                          if( aState != Qt::ApplicationActive )
++                              aCallback();
++                      } );
++}
++
++
+ void KIPLATFORM::APP::EnableDarkMode( bool aForce )
+ {
+     // Qt follows the system night mode
+-- 
+2.43.0
+
