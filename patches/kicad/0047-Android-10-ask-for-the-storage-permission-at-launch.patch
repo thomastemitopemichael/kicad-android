@@ -1,0 +1,105 @@
+From f2d7b7152a8478932d2a4cffa7e4508f475d2e5c Mon Sep 17 00:00:00 2001
+From: ci <ci@localhost>
+Date: Wed, 30 Dec 2026 13:39:03 +0100
+Subject: [PATCH] Android 10: ask for the storage permission at launch
+
+---
+ libs/kiplatform/os/android/environment.cpp | 71 +++++++++++++++++++++-
+ 1 file changed, 68 insertions(+), 3 deletions(-)
+
+diff --git a/libs/kiplatform/os/android/environment.cpp b/libs/kiplatform/os/android/environment.cpp
+index 90dd2cc..3c74240 100644
+--- a/libs/kiplatform/os/android/environment.cpp
++++ b/libs/kiplatform/os/android/environment.cpp
+@@ -104,12 +104,74 @@ wxString homePath( const wxString& aSubdir )
+ }
+ 
+ 
+-/// Whether the app holds MANAGE_EXTERNAL_STORAGE ("All files access", Android 11+); before
+-/// Android 11 the legacy storage permissions granted at install give the same access
++/// Android 10 and older: whether the user has granted the storage permission
++bool hasStoragePermission()
++{
++    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
++
++    if( !ctx.isValid() )
++        return false;
++
++    QJniObject name = QJniObject::fromString(
++            QStringLiteral( "android.permission.WRITE_EXTERNAL_STORAGE" ) );
++
++    // PackageManager.PERMISSION_GRANTED is 0
++    return ctx.callMethod<jint>( "checkSelfPermission", "(Ljava/lang/String;)I",
++                                 name.object<jstring>() ) == 0;
++}
++
++
++/**
++ * Android 10 and older: show the system's storage prompt and wait for the answer, because the
++ * documents folder is chosen right after this.  The activity loses window focus while the
++ * prompt is up, and has it again once the user has answered.
++ */
++void requestStoragePermission()
++{
++    if( android_get_device_api_level() >= 30 || hasStoragePermission() )
++        return;
++
++    QJniObject activity = QNativeInterface::QAndroidApplication::context();
++
++    if( !activity.isValid() )
++        return;
++
++    QJniEnvironment env;
++    jclass          stringClass = env->FindClass( "java/lang/String" );
++    QJniObject      name = QJniObject::fromString(
++            QStringLiteral( "android.permission.WRITE_EXTERNAL_STORAGE" ) );
++    jobjectArray    names = env->NewObjectArray( 1, stringClass, name.object<jstring>() );
++
++    activity.callMethod<void>( "requestPermissions", "([Ljava/lang/String;I)V", names, jint( 1 ) );
++    env->DeleteLocalRef( names );
++    env->DeleteLocalRef( stringClass );
++
++    if( env.checkAndClearExceptions() )
++        return;
++
++    bool promptShown = false;
++
++    // At most a minute; give up after 5 s if no prompt appears ("Don't ask again")
++    for( int i = 0; i < 300 && !hasStoragePermission(); ++i )
++    {
++        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
++
++        const bool focused = activity.callMethod<jboolean>( "hasWindowFocus", "()Z" );
++
++        if( !focused )
++            promptShown = true;
++        else if( promptShown || i >= 25 )
++            break;
++    }
++}
++
++
++/// Whether the app can use shared storage: MANAGE_EXTERNAL_STORAGE ("All files access",
++/// Android 11+), or the storage permission before that
+ bool hasAllFilesAccess()
+ {
+     if( android_get_device_api_level() < 30 )
+-        return true;
++        return hasStoragePermission();
+ 
+     return QJniObject::callStaticMethod<jboolean>( "android/os/Environment",
+                                                    "isExternalStorageManager" );
+@@ -478,7 +540,10 @@ void KIPLATFORM::ENV::Init()
+         wxString home;
+ 
+         if( hasJavaVM() && wxGetEnv( wxT( "HOME" ), &home ) )
++        {
++            requestStoragePermission();
+             requestAllFilesAccessOnce( home );
++        }
+     }
+ 
+     startMediaIndexer();
+-- 
+2.43.0
+
