@@ -1,0 +1,69 @@
+# Stage 1 of the source build: cross-compile the third-party libraries and cache them.
+# If a run fails or times out, run it again: finished libraries come from the cache.
+name: Build Android dependencies
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/**"]
+    paths: [".github/workflows/deps.yml", "deps/**", "scripts/build-deps.sh", "scripts/env.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-${{ github.ref }}
+
+jobs:
+  deps:
+    runs-on: macos-15
+    timeout-minutes: 350
+    env:
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+
+      - name: Install build tools
+        run: |
+          brew install autoconf autoconf-archive automake libtool bison pkgconf nasm ninja
+          mkdir -p toolchain/autotools/bin
+          ln -sf "$(brew --prefix pkgconf)/bin/pkgconf" toolchain/autotools/bin/pkgconf
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "KA_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Install Android NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" > /dev/null || true
+
+      - name: Set up vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg toolchain/vcpkg
+          toolchain/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          mkdir -p vcpkg-cache
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-
+
+      - name: Build libraries
+        run: |
+          test -f "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
+          scripts/build-deps.sh --clean-buildtrees-after-build --clean-packages-after-build
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Keep error logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-logs
+          path: toolchain/vcpkg/buildtrees/**/*.log
+          if-no-files-found: ignore
