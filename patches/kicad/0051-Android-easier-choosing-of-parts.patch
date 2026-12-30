@@ -1,0 +1,221 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 23:11:38 +0100
+Subject: [PATCH] Android: easier choosing of parts
+
+Drag the library list with a finger to scroll it, give it taller rows, add a
+Common group at the top of the symbol chooser and name the OK button Place.
+---
+ common/lib_tree_model.cpp                  |  4 ++
+ common/widgets/lib_tree.cpp                | 72 ++++++++++++++++++++++
+ eeschema/dialogs/dialog_symbol_chooser.cpp |  7 +++
+ eeschema/widgets/panel_symbol_chooser.cpp  | 33 ++++++++++
+ include/lib_tree_model.h                   |  1 +
+ include/widgets/lib_tree.h                 |  5 ++
+ 6 files changed, 122 insertions(+)
+
+diff --git a/common/lib_tree_model.cpp b/common/lib_tree_model.cpp
+index 3df60041..574b37e7 100644
+--- a/common/lib_tree_model.cpp
++++ b/common/lib_tree_model.cpp
+@@ -92,6 +92,10 @@ bool LIB_TREE_NODE::Compare( LIB_TREE_NODE const& aNode1, LIB_TREE_NODE const& a
+     if( aNode1.m_Type != aNode2.m_Type )
+         return aNode1.m_Type < aNode2.m_Type;
+ 
++    // A group of common parts, where there is one, goes above everything else
++    if( aNode1.m_IsCommonGroup != aNode2.m_IsCommonGroup )
++        return aNode1.m_IsCommonGroup;
++
+     // Recently used sorts at top
+     if( aNode1.m_IsRecentlyUsedGroup )
+     {
+diff --git a/common/widgets/lib_tree.cpp b/common/widgets/lib_tree.cpp
+index b89ce133..15ea2623 100644
+--- a/common/widgets/lib_tree.cpp
++++ b/common/widgets/lib_tree.cpp
+@@ -23,6 +23,7 @@
+ #include <widgets/wx_debounced_action.h>
+ #include <core/kicad_algo.h>
+ #include <algorithm>
++#include <memory>
+ #include <macros.h>
+ #include <bitmaps.h>
+ #include <dialogs/eda_reorderable_list_dialog.h>
+@@ -181,6 +182,13 @@ LIB_TREE::LIB_TREE( wxWindow* aParent, const wxString& aRecentSearchesKey,
+     m_tree_ctrl->SetRowHeight( rowHeight );
+ #endif
+ 
++#ifdef __ANDROID__
++    // Rows tall enough to hit with a finger
++    m_tree_ctrl->SetRowHeight( std::max( FromDIP( 36 ), 2 * GetTextExtent( wxS( "pdI" ) ).y ) );
++
++    enableFingerScrolling();
++#endif
++
+     sizer->Add( m_tree_ctrl, 5, wxEXPAND, 5 );
+ 
+     // Description panel
+@@ -249,6 +257,70 @@ LIB_TREE::LIB_TREE( wxWindow* aParent, const wxString& aRecentSearchesKey,
+ }
+ 
+ 
++#ifdef __ANDROID__
++void LIB_TREE::enableFingerScrolling()
++{
++    // A finger arrives as the left mouse button.  The list would treat a drag as the start of a
++    // drag-and-drop, so turn a vertical drag into scrolling instead.  A plain tap still selects.
++    struct DRAG
++    {
++        int  startY = 0;
++        int  startLine = 0;
++        bool down = false;
++        bool scrolling = false;
++    };
++
++    auto      drag = std::make_shared<DRAG>();
++    wxWindow* area = m_tree_ctrl->GetMainWindow();
++
++    area->Bind( wxEVT_LEFT_DOWN,
++            [this, area, drag]( wxMouseEvent& aEvent )
++            {
++                drag->startY = area->ClientToScreen( aEvent.GetPosition() ).y;
++                drag->startLine = m_tree_ctrl->GetViewStart().y;
++                drag->down = true;
++                drag->scrolling = false;
++                aEvent.Skip();
++            } );
++
++    area->Bind( wxEVT_MOTION,
++            [this, area, drag]( wxMouseEvent& aEvent )
++            {
++                if( !drag->down || !aEvent.LeftIsDown() )
++                {
++                    aEvent.Skip();
++                    return;
++                }
++
++                int moved = area->ClientToScreen( aEvent.GetPosition() ).y - drag->startY;
++
++                // Ignore the wobble of a tap
++                if( !drag->scrolling && std::abs( moved ) < FromDIP( 12 ) )
++                    return;
++
++                drag->scrolling = true;
++
++                int pixelsPerLine = 0;
++                m_tree_ctrl->GetScrollPixelsPerUnit( nullptr, &pixelsPerLine );
++
++                if( pixelsPerLine > 0 )
++                    m_tree_ctrl->Scroll( -1, std::max( 0, drag->startLine - moved / pixelsPerLine ) );
++            } );
++
++    area->Bind( wxEVT_LEFT_UP,
++            [drag]( wxMouseEvent& aEvent )
++            {
++                drag->down = false;
++
++                if( !drag->scrolling )
++                    aEvent.Skip();
++
++                drag->scrolling = false;
++            } );
++}
++#endif
++
++
+ LIB_TREE::~LIB_TREE()
+ {
+     m_tree_ctrl->Unbind( wxEVT_DATAVIEW_ITEM_ACTIVATED, &LIB_TREE::onTreeActivate, this );
+diff --git a/eeschema/dialogs/dialog_symbol_chooser.cpp b/eeschema/dialogs/dialog_symbol_chooser.cpp
+index 0c983e4c..fd497d3e 100644
+--- a/eeschema/dialogs/dialog_symbol_chooser.cpp
++++ b/eeschema/dialogs/dialog_symbol_chooser.cpp
+@@ -89,6 +89,13 @@ DIALOG_SYMBOL_CHOOSER::DIALOG_SYMBOL_CHOOSER( SCH_BASE_FRAME* aParent, const LIB
+     sdbSizer->AddButton( cancelButton );
+     sdbSizer->Realize();
+ 
++#ifdef __ANDROID__
++    // Say what the button does, and make both big enough for a finger
++    okButton->SetLabel( _( "Place" ) );
++    okButton->SetMinSize( FromDIP( wxSize( 160, 48 ) ) );
++    cancelButton->SetMinSize( FromDIP( wxSize( 120, 48 ) ) );
++#endif
++
+     buttonsSizer->Add( sdbSizer, 1, wxALL, 5 );
+ 
+     sizer->Add( buttonsSizer, 0, wxEXPAND | wxLEFT, 5 );
+diff --git a/eeschema/widgets/panel_symbol_chooser.cpp b/eeschema/widgets/panel_symbol_chooser.cpp
+index ff7ceac4..9e0bb625 100644
+--- a/eeschema/widgets/panel_symbol_chooser.cpp
++++ b/eeschema/widgets/panel_symbol_chooser.cpp
+@@ -171,6 +171,39 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
+     processList( aHistoryList, history_list_storage, history_list );
+     processList( aAlreadyPlaced, already_placed_storage, already_placed );
+ 
++#ifdef __ANDROID__
++    // The parts needed most often, so that they can be reached without searching.  A name the
++    // installed libraries don't have is simply left out.
++    static const char* const commonIds[] = {
++        "Device:R", "Device:C", "Device:C_Polarized", "Device:L", "Device:D", "Device:D_Zener",
++        "Device:D_Schottky", "Device:LED", "Transistor_BJT:2N3904", "Transistor_BJT:2N3906",
++        "Transistor_BJT:BC547", "Transistor_BJT:BC557", "Transistor_FET:2N7000",
++        "Transistor_FET:BS250", "Transistor_FET:IRF540N", "Transistor_FET:IRF9540N",
++        "power:GND", "power:+3V3", "power:+5V", "power:VCC", "Connector_Generic:Conn_01x02",
++        "Connector_Generic:Conn_01x03", "Connector_Generic:Conn_01x04" };
++
++    std::vector<PICKED_SYMBOL> commonPicks;
++
++    for( const char* id : commonIds )
++    {
++        PICKED_SYMBOL pick;
++        pick.LibId.Parse( id );
++        commonPicks.push_back( pick );
++    }
++
++    std::vector<LIB_SYMBOL>     common_storage;
++    std::vector<LIB_TREE_ITEM*> common_list;
++
++    processList( commonPicks, common_storage, common_list );
++
++    adapter->DoAddLibrary( wxT( "-- Common --" ), wxEmptyString, common_list, false, true )
++            .m_IsCommonGroup = true;
++
++    // Selecting a part in the group opens it
++    if( aHistoryList.empty() && !common_list.empty() )
++        adapter->SetPreselectNode( common_list[0]->GetLIB_ID(), 0 );
++#endif
++
+     adapter->DoAddLibrary( wxT( "-- " ) + _( "Recently Used" ) + wxT( " --" ), wxEmptyString, history_list,
+                            false, true )
+             .m_IsRecentlyUsedGroup = true;
+diff --git a/include/lib_tree_model.h b/include/lib_tree_model.h
+index e8742fbd..65c91e31 100644
+--- a/include/lib_tree_model.h
++++ b/include/lib_tree_model.h
+@@ -147,6 +147,7 @@ public:
+ 
+     bool                         m_IsRecentlyUsedGroup;
+     bool                         m_IsAlreadyPlacedGroup;
++    bool                         m_IsCommonGroup = false;
+ 
+ protected:
+     std::vector<SEARCH_TERM> m_sourceSearchTerms;
+diff --git a/include/widgets/lib_tree.h b/include/widgets/lib_tree.h
+index 0e1e39eb..8eb3724a 100644
+--- a/include/widgets/lib_tree.h
++++ b/include/widgets/lib_tree.h
+@@ -179,6 +179,11 @@ public:
+     void ShutdownPreviews();
+ 
+ protected:
++#ifdef __ANDROID__
++    /// Scroll the list by dragging it with a finger
++    void enableFingerScrolling();
++
++#endif
+     /**
+      * Expand or collapse a node, switching it to the opposite state.
+      */
+-- 
+2.43.0
+
