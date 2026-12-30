@@ -24,6 +24,10 @@ jobs:
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
       CCACHE_DIR: ${{ github.workspace }}/ccache
       CCACHE_MAXSIZE: 4G  # GitHub keeps 10 GB of caches in all
+      # KiCad uses precompiled headers, which ccache only reuses with these settings
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+      # Judge the compiler by its contents: a freshly installed NDK has new file dates
+      CCACHE_COMPILERCHECK: content
       KA_BUILD_TYPE: Release
       KA_ROUTERS: "0"
       KA_APP_ID: io.github.thomastemitopemichael.kicadandroid
@@ -94,6 +98,8 @@ jobs:
         run: |
           git config --global user.name ci
           git config --global user.email ci@localhost
+          # The same patches then give the same commit ids, and so the same version header
+          export GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
           fetch() {  # directory url revision
             git init -q "$1"
             git -C "$1" fetch -q --depth 1 "$2" "$3"
@@ -140,7 +146,14 @@ jobs:
         timeout-minutes: 280
         run: |
           export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          # No build time inside precompiled headers, so identical ones stay identical
+          export CFLAGS="-Xclang -fno-pch-timestamp" CXXFLAGS="-Xclang -fno-pch-timestamp"
+          ccache --zero-stats
           scripts/build-kicad-android.sh
+
+      - name: Compiler cache report
+        if: always()
+        run: ccache --show-stats --verbose
 
       - name: Package APK
         env:
