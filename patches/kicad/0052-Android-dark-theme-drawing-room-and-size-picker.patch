@@ -1,0 +1,415 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 23:14:35 +0100
+Subject: [PATCH] Android: dark theme, more drawing room and a size picker
+
+Dark widgets and schematic colours, side panels hidden until asked for, short
+schematic toolbars, and a size choice in the symbol chooser that fills in the
+footprint of resistors, capacitors, inductors, diodes and LEDs.
+---
+ common/settings/builtin_color_themes.h     | 75 ++++++++++++----------
+ eeschema/dialogs/dialog_symbol_chooser.cpp | 63 ++++++++++++++++++
+ eeschema/dialogs/dialog_symbol_chooser.h   | 12 ++++
+ eeschema/eeschema_settings.cpp             | 12 ++++
+ eeschema/picksymbol.cpp                    | 12 ++++
+ eeschema/toolbars_sch_editor.cpp           | 27 ++++++++
+ libs/kiplatform/os/android/app.cpp         | 41 +++++++++++-
+ pcbnew/pcbnew_settings.cpp                 |  6 ++
+ 8 files changed, 213 insertions(+), 35 deletions(-)
+
+diff --git a/common/settings/builtin_color_themes.h b/common/settings/builtin_color_themes.h
+index 71590b29..43ce27e6 100644
+--- a/common/settings/builtin_color_themes.h
++++ b/common/settings/builtin_color_themes.h
+@@ -25,58 +25,65 @@
+ 
+ #define CSS_COLOR( r, g, b, a ) COLOR4D().FromCSSRGBA( r, g, b, a )
+ 
++// Android uses a dark schematic canvas; the second colour is its value
++#ifdef __ANDROID__
++#define SCH_COLOR( light, dark ) dark
++#else
++#define SCH_COLOR( light, dark ) light
++#endif
++
+ static const std::map<int, COLOR4D> s_defaultTheme =
+         {
+-            { LAYER_SCHEMATIC_ANCHOR,     CSS_COLOR( 0,   0,   255, 1 ) },
+-            { LAYER_SCHEMATIC_AUX_ITEMS,  CSS_COLOR( 0,   0,   0,   1 ) },
+-            { LAYER_SCHEMATIC_BACKGROUND, CSS_COLOR( 245, 244, 239, 1 ) },
+-            { LAYER_HOVERED,              CSS_COLOR( 0,   0,   255, 1 ) },
++            { LAYER_SCHEMATIC_ANCHOR,     SCH_COLOR( CSS_COLOR( 0,   0,   255, 1 ), CSS_COLOR( 100, 160, 255, 1 ) ) },
++            { LAYER_SCHEMATIC_AUX_ITEMS,  SCH_COLOR( CSS_COLOR( 0,   0,   0,   1 ), CSS_COLOR( 220, 220, 220, 1 ) ) },
++            { LAYER_SCHEMATIC_BACKGROUND, SCH_COLOR( CSS_COLOR( 245, 244, 239, 1 ), CSS_COLOR( 24, 28, 34, 1 ) ) },
++            { LAYER_HOVERED,              SCH_COLOR( CSS_COLOR( 0,   0,   255, 1 ), CSS_COLOR( 120, 180, 255, 1 ) ) },
+             { LAYER_BRIGHTENED,           CSS_COLOR( 255, 0,   255, 1 ) },
+-            { LAYER_BUS,                  CSS_COLOR( 0,   0,   132, 1 ) },
+-            { LAYER_BUS_JUNCTION,         CSS_COLOR( 0,   0,   132, 1 ) },
+-            { LAYER_DEVICE_BACKGROUND,    CSS_COLOR( 255, 255, 194, 1 ) },
+-            { LAYER_DEVICE,               CSS_COLOR( 132, 0,   0,   1 ) },
+-            { LAYER_SCHEMATIC_CURSOR,     CSS_COLOR( 15,  15,  15,  1 ) },
++            { LAYER_BUS,                  SCH_COLOR( CSS_COLOR( 0,   0,   132, 1 ), CSS_COLOR( 110, 150, 255, 1 ) ) },
++            { LAYER_BUS_JUNCTION,         SCH_COLOR( CSS_COLOR( 0,   0,   132, 1 ), CSS_COLOR( 110, 150, 255, 1 ) ) },
++            { LAYER_DEVICE_BACKGROUND,    SCH_COLOR( CSS_COLOR( 255, 255, 194, 1 ), CSS_COLOR( 45, 52, 64, 1 ) ) },
++            { LAYER_DEVICE,               SCH_COLOR( CSS_COLOR( 132, 0,   0,   1 ), CSS_COLOR( 235, 120, 110, 1 ) ) },
++            { LAYER_SCHEMATIC_CURSOR,     SCH_COLOR( CSS_COLOR( 15,  15,  15,  1 ), CSS_COLOR( 240, 240, 240, 1 ) ) },
+             { LAYER_DNP_MARKER,           CSS_COLOR( 220, 9,   13,  0.85 ) },
+             { LAYER_EXCLUDED_FROM_SIM,    CSS_COLOR( 194, 194, 194, 0.95 ) },
+             { LAYER_ERC_ERR,              CSS_COLOR( 230, 9,   13,  0.8 ) },
+             { LAYER_ERC_WARN,             CSS_COLOR( 209, 146, 0,   0.8 ) },
+             { LAYER_ERC_EXCLUSION,        CSS_COLOR( 194, 194, 194, 0.8 ) },
+-            { LAYER_FIELDS,               CSS_COLOR( 132, 0,   132, 1 ) },
+-            { LAYER_SCHEMATIC_GRID,       CSS_COLOR( 181, 181, 181, 1 ) },
+-            { LAYER_SCHEMATIC_GRID_AXES,  CSS_COLOR( 0,   0,   132, 1 ) },
+-            { LAYER_HIDDEN,               CSS_COLOR( 194, 194, 194, 1 ) },
+-            { LAYER_JUNCTION,             CSS_COLOR( 0,   150, 0,   1 ) },
+-            { LAYER_GLOBLABEL,            CSS_COLOR( 132, 0,   0,   1 ) },
+-            { LAYER_HIERLABEL,            CSS_COLOR( 114, 86,  0,   1 ) },
+-            { LAYER_LOCLABEL,             CSS_COLOR( 15,  15,  15,  1 ) },
+-            { LAYER_NETCLASS_REFS,        CSS_COLOR( 72,  72,  72,  1 ) },
++            { LAYER_FIELDS,               SCH_COLOR( CSS_COLOR( 132, 0,   132, 1 ), CSS_COLOR( 220, 150, 230, 1 ) ) },
++            { LAYER_SCHEMATIC_GRID,       SCH_COLOR( CSS_COLOR( 181, 181, 181, 1 ), CSS_COLOR( 80, 86, 96, 1 ) ) },
++            { LAYER_SCHEMATIC_GRID_AXES,  SCH_COLOR( CSS_COLOR( 0,   0,   132, 1 ), CSS_COLOR( 110, 150, 255, 1 ) ) },
++            { LAYER_HIDDEN,               SCH_COLOR( CSS_COLOR( 194, 194, 194, 1 ), CSS_COLOR( 110, 116, 126, 1 ) ) },
++            { LAYER_JUNCTION,             SCH_COLOR( CSS_COLOR( 0,   150, 0,   1 ), CSS_COLOR( 90, 215, 120, 1 ) ) },
++            { LAYER_GLOBLABEL,            SCH_COLOR( CSS_COLOR( 132, 0,   0,   1 ), CSS_COLOR( 255, 140, 120, 1 ) ) },
++            { LAYER_HIERLABEL,            SCH_COLOR( CSS_COLOR( 114, 86,  0,   1 ), CSS_COLOR( 230, 190, 90, 1 ) ) },
++            { LAYER_LOCLABEL,             SCH_COLOR( CSS_COLOR( 15,  15,  15,  1 ), CSS_COLOR( 235, 235, 235, 1 ) ) },
++            { LAYER_NETCLASS_REFS,        SCH_COLOR( CSS_COLOR( 72,  72,  72,  1 ), CSS_COLOR( 170, 170, 170, 1 ) ) },
+             { LAYER_DRAG_NET_COLLISION,   CSS_COLOR( 230, 9,   13,  0.8 ) },
+             { LAYER_RULE_AREAS,           CSS_COLOR( 255, 0,   0,   1 ) },
+-            { LAYER_NOCONNECT,            CSS_COLOR( 0,   0,   132, 1 ) },
+-            { LAYER_NOTES,                CSS_COLOR( 0,   0,   194, 1 ) },
+-            { LAYER_PRIVATE_NOTES,        CSS_COLOR( 72,  72,  255, 1 ) },
++            { LAYER_NOCONNECT,            SCH_COLOR( CSS_COLOR( 0,   0,   132, 1 ), CSS_COLOR( 130, 170, 255, 1 ) ) },
++            { LAYER_NOTES,                SCH_COLOR( CSS_COLOR( 0,   0,   194, 1 ), CSS_COLOR( 130, 170, 255, 1 ) ) },
++            { LAYER_PRIVATE_NOTES,        SCH_COLOR( CSS_COLOR( 72,  72,  255, 1 ), CSS_COLOR( 160, 160, 255, 1 ) ) },
+             { LAYER_NOTES_BACKGROUND,     CSS_COLOR( 0,   0,   0,   0 ) },
+-            { LAYER_PIN,                  CSS_COLOR( 132, 0,   0,   1 ) },
+-            { LAYER_PINNAM,               CSS_COLOR( 0,   100, 100, 1 ) },
+-            { LAYER_PINNUM,               CSS_COLOR( 169, 0,   0,   1 ) },
+-            { LAYER_REFERENCEPART,        CSS_COLOR( 0,   100, 100, 1 ) },
++            { LAYER_PIN,                  SCH_COLOR( CSS_COLOR( 132, 0,   0,   1 ), CSS_COLOR( 235, 120, 110, 1 ) ) },
++            { LAYER_PINNAM,               SCH_COLOR( CSS_COLOR( 0,   100, 100, 1 ), CSS_COLOR( 90, 205, 210, 1 ) ) },
++            { LAYER_PINNUM,               SCH_COLOR( CSS_COLOR( 169, 0,   0,   1 ), CSS_COLOR( 255, 135, 135, 1 ) ) },
++            { LAYER_REFERENCEPART,        SCH_COLOR( CSS_COLOR( 0,   100, 100, 1 ), CSS_COLOR( 90, 205, 210, 1 ) ) },
+ #ifdef __WXMAC__
+             // Try to mimic the system highlight color on Mac
+             { LAYER_SELECTION_SHADOWS,      COLOR4D( .3, .7, 1.0, 0.6 ) },
+ #else
+             { LAYER_SELECTION_SHADOWS,      COLOR4D( .4, .7, 1.0, 0.8 ) },
+ #endif
+-            { LAYER_SHEET,                  CSS_COLOR( 132, 0,   0,   1 ) },
++            { LAYER_SHEET,                  SCH_COLOR( CSS_COLOR( 132, 0,   0,   1 ), CSS_COLOR( 235, 120, 110, 1 ) ) },
+             { LAYER_SHEET_BACKGROUND,       CSS_COLOR( 255, 255, 255, 0 ) },
+-            { LAYER_SHEETFILENAME,          CSS_COLOR( 114, 86,  0,   1 ) },
+-            { LAYER_SHEETFIELDS,            CSS_COLOR( 132, 0,   132, 1 ) },
+-            { LAYER_SHEETLABEL,             CSS_COLOR( 0,   100, 100, 1 ) },
+-            { LAYER_SHEETNAME,              CSS_COLOR( 0,   100, 100, 1 ) },
+-            { LAYER_VALUEPART,              CSS_COLOR( 0,   100, 100, 1 ) },
+-            { LAYER_WIRE,                   CSS_COLOR( 0,   150, 0,   1 ) },
+-            { LAYER_SCHEMATIC_DRAWINGSHEET, CSS_COLOR( 132, 0,   0,   1 ) },
+-            { LAYER_SCHEMATIC_PAGE_LIMITS,  CSS_COLOR( 181, 181, 181, 1 ) },
++            { LAYER_SHEETFILENAME,          SCH_COLOR( CSS_COLOR( 114, 86,  0,   1 ), CSS_COLOR( 230, 190, 90, 1 ) ) },
++            { LAYER_SHEETFIELDS,            SCH_COLOR( CSS_COLOR( 132, 0,   132, 1 ), CSS_COLOR( 220, 150, 230, 1 ) ) },
++            { LAYER_SHEETLABEL,             SCH_COLOR( CSS_COLOR( 0,   100, 100, 1 ), CSS_COLOR( 90, 205, 210, 1 ) ) },
++            { LAYER_SHEETNAME,              SCH_COLOR( CSS_COLOR( 0,   100, 100, 1 ), CSS_COLOR( 90, 205, 210, 1 ) ) },
++            { LAYER_VALUEPART,              SCH_COLOR( CSS_COLOR( 0,   100, 100, 1 ), CSS_COLOR( 90, 205, 210, 1 ) ) },
++            { LAYER_WIRE,                   SCH_COLOR( CSS_COLOR( 0,   150, 0,   1 ), CSS_COLOR( 90, 215, 120, 1 ) ) },
++            { LAYER_SCHEMATIC_DRAWINGSHEET, SCH_COLOR( CSS_COLOR( 132, 0,   0,   1 ), CSS_COLOR( 200, 130, 120, 1 ) ) },
++            { LAYER_SCHEMATIC_PAGE_LIMITS,  SCH_COLOR( CSS_COLOR( 181, 181, 181, 1 ), CSS_COLOR( 90, 96, 106, 1 ) ) },
+             { LAYER_OP_VOLTAGES,            CSS_COLOR( 132, 0,   50,  1 ) },
+             { LAYER_OP_CURRENTS,            CSS_COLOR( 224, 0,   12,  1 ) },
+ 
+diff --git a/eeschema/dialogs/dialog_symbol_chooser.cpp b/eeschema/dialogs/dialog_symbol_chooser.cpp
+index fd497d3e..4236bcc9 100644
+--- a/eeschema/dialogs/dialog_symbol_chooser.cpp
++++ b/eeschema/dialogs/dialog_symbol_chooser.cpp
+@@ -17,6 +17,7 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <wx/choice.h>
+ #include <dialog_symbol_chooser.h>
+ #include <widgets/panel_symbol_chooser.h>
+ #include <eeschema_settings.h>
+@@ -85,6 +86,20 @@ DIALOG_SYMBOL_CHOOSER::DIALOG_SYMBOL_CHOOSER( SCH_BASE_FRAME* aParent, const LIB
+     wxButton*               okButton = new wxButton( this, wxID_OK );
+     wxButton*               cancelButton = new wxButton( this, wxID_CANCEL );
+ 
++#ifdef __ANDROID__
++    wxArrayString sizes;
++
++    for( const char* size : { "Size: not set", "Through-hole", "SMD 0402", "SMD 0603", "SMD 0805",
++                              "SMD 1206" } )
++    {
++        sizes.Add( wxString::FromAscii( size ) );
++    }
++
++    m_sizeChoice = new wxChoice( this, wxID_ANY, wxDefaultPosition, FromDIP( wxSize( 200, 48 ) ), sizes );
++    m_sizeChoice->SetSelection( 0 );
++    buttonsSizer->Add( m_sizeChoice, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 8 );
++#endif
++
+     sdbSizer->AddButton( okButton );
+     sdbSizer->AddButton( cancelButton );
+     sdbSizer->Realize();
+@@ -144,3 +159,51 @@ void DIALOG_SYMBOL_CHOOSER::onLazyLoadUpdate()
+     SetTitle( m_originalTitle + wxString::Format( _( " (%d items loaded)" ), m_chooserPanel->GetItemCount() ) );
+     m_chooserPanel->Regenerate();
+ }
++
++
++#ifdef __ANDROID__
++wxString DIALOG_SYMBOL_CHOOSER::GetSizeFootprint( const LIB_ID& aLibId ) const
++{
++    struct PART
++    {
++        const char* symbol;
++        const char* throughHole;
++        const char* smdPrefix;  // nullptr: no size choice among the SMD parts
++    };
++
++    static const PART parts[] = {
++        { "R", "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal", "Resistor_SMD:R_" },
++        { "C", "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm", "Capacitor_SMD:C_" },
++        { "C_Polarized", "Capacitor_THT:CP_Radial_D5.0mm_P2.00mm", nullptr },
++        { "L", "Inductor_THT:L_Axial_L5.3mm_D2.2mm_P10.16mm_Horizontal_Vishay_IM-1", "Inductor_SMD:L_" },
++        { "D", "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal", "Diode_SMD:D_" },
++        { "D_Zener", "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal", "Diode_SMD:D_" },
++        { "D_Schottky", "Diode_THT:D_DO-35_SOD27_P7.62mm_Horizontal", "Diode_SMD:D_" },
++        { "LED", "LED_THT:LED_D5.0mm", "LED_SMD:LED_" } };
++
++    // In the order of the choice, after "not set" and "Through-hole"
++    static const char* const smdSizes[] = { "0402_1005Metric", "0603_1608Metric", "0805_2012Metric",
++                                            "1206_3216Metric" };
++
++    int selection = m_sizeChoice ? m_sizeChoice->GetSelection() : 0;
++
++    if( selection < 1 || aLibId.GetLibNickname().wx_str() != wxS( "Device" ) )
++        return wxEmptyString;
++
++    for( const PART& part : parts )
++    {
++        if( aLibId.GetLibItemName().wx_str() != wxString::FromAscii( part.symbol ) )
++            continue;
++
++        if( selection == 1 )
++            return wxString::FromAscii( part.throughHole );
++
++        if( part.smdPrefix && selection - 2 < static_cast<int>( std::size( smdSizes ) ) )
++            return wxString::FromAscii( part.smdPrefix ) + wxString::FromAscii( smdSizes[selection - 2] );
++
++        break;
++    }
++
++    return wxEmptyString;
++}
++#endif
+diff --git a/eeschema/dialogs/dialog_symbol_chooser.h b/eeschema/dialogs/dialog_symbol_chooser.h
+index a5618472..0ef53014 100644
+--- a/eeschema/dialogs/dialog_symbol_chooser.h
++++ b/eeschema/dialogs/dialog_symbol_chooser.h
+@@ -33,9 +33,17 @@ class PANEL_SYMBOL_CHOOSER;
+ struct PICKED_SYMBOL;
+ 
+ 
++class wxChoice;
++
++
+ class DIALOG_SYMBOL_CHOOSER : public DIALOG_SHIM
+ {
+ public:
++#ifdef __ANDROID__
++    /// The footprint for the chosen size, or empty if no size was picked or the part has none
++    wxString GetSizeFootprint( const LIB_ID& aLibId ) const;
++#endif
++
+     /**
+      * Create dialog to choose symbol.
+      *
+@@ -90,6 +98,10 @@ public:
+     static std::mutex         g_Mutex;
+ 
+ protected:
++#ifdef __ANDROID__
++    wxChoice* m_sizeChoice = nullptr;
++#endif
++
+     PANEL_SYMBOL_CHOOSER*     m_chooserPanel;
+     wxCheckBox*               m_keepSymbol;
+     wxCheckBox*               m_useUnits;
+diff --git a/eeschema/eeschema_settings.cpp b/eeschema/eeschema_settings.cpp
+index be690971..b54a2992 100644
+--- a/eeschema/eeschema_settings.cpp
++++ b/eeschema/eeschema_settings.cpp
+@@ -243,8 +243,14 @@ EESCHEMA_SETTINGS::EESCHEMA_SETTINGS() :
+     m_params.emplace_back( new PARAM<bool>( "appearance.show_sheet_filename_case_sensitivity_dialog",
+             &m_Appearance.show_sheet_filename_case_sensitivity_dialog, true ) );
+ 
++#ifdef __ANDROID__
++    // Hidden to leave the drawing room; its own key so that older settings files don't apply
++    m_params.emplace_back( new PARAM<bool>( "aui.android_show_schematic_hierarchy",
++            &m_AuiPanels.show_schematic_hierarchy, false ) );
++#else
+     m_params.emplace_back( new PARAM<bool>( "aui.show_schematic_hierarchy",
+             &m_AuiPanels.show_schematic_hierarchy, true ) );
++#endif
+ 
+     m_params.emplace_back( new PARAM<int>( "aui.hierarchy_panel_docked_width",
+             &m_AuiPanels.hierarchy_panel_docked_width, -1 ) );
+@@ -315,8 +321,14 @@ EESCHEMA_SETTINGS::EESCHEMA_SETTINGS() :
+     m_params.emplace_back( new PARAM<bool>( "aui.net_nav_search_mode_wildcard",
+             &m_AuiPanels.net_nav_search_mode_wildcard, true ) );
+ 
++#ifdef __ANDROID__
++    // Hidden to leave the drawing room; its own key so that older settings files don't apply
++    m_params.emplace_back( new PARAM<bool>( "aui.android_show_properties",
++            &m_AuiPanels.show_properties, false ) );
++#else
+     m_params.emplace_back( new PARAM<bool>( "aui.show_properties",
+             &m_AuiPanels.show_properties, true ) );
++#endif
+ 
+     m_params.emplace_back( new PARAM<bool>( "aui.show_git_commit_pane", &m_AuiPanels.show_git_commit_pane, false ) );
+ 
+diff --git a/eeschema/picksymbol.cpp b/eeschema/picksymbol.cpp
+index 98cdaf41..76bf6126 100644
+--- a/eeschema/picksymbol.cpp
++++ b/eeschema/picksymbol.cpp
+@@ -81,6 +81,18 @@ PICKED_SYMBOL SCH_BASE_FRAME::PickSymbolFromLibrary( const SYMBOL_LIBRARY_FILTER
+     sel.Fields = dlg.GetFields();
+     sel.LibId = id;
+ 
++#ifdef __ANDROID__
++    if( wxString footprint = dlg.GetSizeFootprint( id ); !footprint.IsEmpty() )
++    {
++        std::erase_if( sel.Fields,
++                       []( const auto& aField )
++                       {
++                           return aField.first == FIELD_T::FOOTPRINT;
++                       } );
++        sel.Fields.emplace_back( FIELD_T::FOOTPRINT, footprint );
++    }
++#endif
++
+     if( sel.LibId.IsValid() )
+     {
+         std::erase_if( aHistoryList, [&sel]( PICKED_SYMBOL const& i )
+diff --git a/eeschema/toolbars_sch_editor.cpp b/eeschema/toolbars_sch_editor.cpp
+index e95360b6..6b0d8023 100644
+--- a/eeschema/toolbars_sch_editor.cpp
++++ b/eeschema/toolbars_sch_editor.cpp
+@@ -58,6 +58,33 @@ std::optional<TOOLBAR_CONFIGURATION> SCH_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
+     TOOLBAR_CONFIGURATION config;
+ 
+     // clang-format off
++#ifdef __ANDROID__
++    // Only the tools used all the time, the rest stay in the menus
++    if( aToolbar == TOOLBAR_LOC::LEFT )
++    {
++        config.AppendAction( ACTIONS::toggleGrid )
++              .AppendAction( SCH_ACTIONS::showHierarchy )
++              .AppendAction( ACTIONS::showProperties );
++        return config;
++    }
++
++    if( aToolbar == TOOLBAR_LOC::RIGHT )
++    {
++        config.AppendAction( ACTIONS::selectSetRect )
++              .AppendAction( SCH_ACTIONS::placeSymbol )
++              .AppendAction( SCH_ACTIONS::placePower )
++              .AppendAction( SCH_ACTIONS::drawWire )
++              .AppendAction( SCH_ACTIONS::placeJunction )
++              .AppendAction( SCH_ACTIONS::placeNoConnect )
++              .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Labels" ) )
++                            .AddAction( SCH_ACTIONS::placeLabel )
++                            .AddAction( SCH_ACTIONS::placeGlobalLabel ) )
++              .AppendAction( SCH_ACTIONS::placeSchematicText )
++              .AppendAction( ACTIONS::deleteTool );
++        return config;
++    }
++#endif
++
+     switch( aToolbar )
+     {
+     case TOOLBAR_LOC::TOP_AUX:
+diff --git a/libs/kiplatform/os/android/app.cpp b/libs/kiplatform/os/android/app.cpp
+index ab294921..20de618c 100644
+--- a/libs/kiplatform/os/android/app.cpp
++++ b/libs/kiplatform/os/android/app.cpp
+@@ -25,12 +25,51 @@
+ 
+ #include <wx/string.h>
+ 
+-#include <QGuiApplication>
++#include <QApplication>
++#include <QPalette>
++#include <QStyleFactory>
++#include <QStyleHints>
+ #include <QWidget>
+ 
+ 
++static void applyDarkTheme()
++{
++    if( !qobject_cast<QApplication*>( QCoreApplication::instance() ) )
++        return;
++
++    QGuiApplication::styleHints()->setColorScheme( Qt::ColorScheme::Dark );
++
++    // The platform style ignores most of a palette, Fusion follows it
++    QApplication::setStyle( QStyleFactory::create( QStringLiteral( "Fusion" ) ) );
++
++    const QColor window( 32, 36, 43 ), base( 24, 28, 34 ), button( 45, 51, 61 );
++    const QColor text( 232, 234, 237 ), dim( 128, 134, 144 ), accent( 61, 139, 253 );
++
++    QPalette palette;
++    palette.setColor( QPalette::Window, window );
++    palette.setColor( QPalette::WindowText, text );
++    palette.setColor( QPalette::Base, base );
++    palette.setColor( QPalette::AlternateBase, window );
++    palette.setColor( QPalette::Text, text );
++    palette.setColor( QPalette::Button, button );
++    palette.setColor( QPalette::ButtonText, text );
++    palette.setColor( QPalette::ToolTipBase, button );
++    palette.setColor( QPalette::ToolTipText, text );
++    palette.setColor( QPalette::PlaceholderText, dim );
++    palette.setColor( QPalette::Highlight, accent );
++    palette.setColor( QPalette::HighlightedText, Qt::white );
++    palette.setColor( QPalette::Link, accent );
++
++    for( QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text, QPalette::ButtonText } )
++        palette.setColor( QPalette::Disabled, role, dim );
++
++    QApplication::setPalette( palette );
++}
++
++
+ bool KIPLATFORM::APP::Init()
+ {
++    applyDarkTheme();
+     return true;
+ }
+ 
+diff --git a/pcbnew/pcbnew_settings.cpp b/pcbnew/pcbnew_settings.cpp
+index b6b24d1e..eb0c21ee 100644
+--- a/pcbnew/pcbnew_settings.cpp
++++ b/pcbnew/pcbnew_settings.cpp
+@@ -116,8 +116,14 @@ PCBNEW_SETTINGS::PCBNEW_SETTINGS() :
+     m_params.emplace_back( new PARAM<bool>( "aui.appearance_expand_net_display",
+             &m_AuiPanels.appearance_expand_net_display, false ) );
+ 
++#ifdef __ANDROID__
++    // Hidden to leave the drawing room; its own key so that older settings files don't apply
++    m_params.emplace_back( new PARAM<bool>( "aui.android_show_properties",
++            &m_AuiPanels.show_properties, false ) );
++#else
+     m_params.emplace_back( new PARAM<bool>( "aui.show_properties",
+             &m_AuiPanels.show_properties, true ) );
++#endif
+ 
+     m_params.emplace_back( new PARAM<bool>( "aui.show_git_commit_pane", &m_AuiPanels.show_git_commit_pane, false ) );
+ 
+-- 
+2.43.0
+
