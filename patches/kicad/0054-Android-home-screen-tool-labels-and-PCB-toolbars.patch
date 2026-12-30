@@ -1,0 +1,439 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 00:21:44 +0100
+Subject: [PATCH] Android: touch home screen, tool labels and short PCB
+ toolbars
+
+---
+ common/tool/action_toolbar.cpp         |  55 +++++++-
+ kicad/dialogs/panel_kicad_launcher.cpp | 183 ++++++++++++++++++++-----
+ kicad/dialogs/panel_kicad_launcher.h   |   6 +
+ kicad/kicad_manager_frame.cpp          |  19 +++
+ pcbnew/toolbars_pcb_editor.cpp         |  31 +++++
+ 5 files changed, 255 insertions(+), 39 deletions(-)
+
+diff --git a/common/tool/action_toolbar.cpp b/common/tool/action_toolbar.cpp
+index 633f575f..4dce1435 100644
+--- a/common/tool/action_toolbar.cpp
++++ b/common/tool/action_toolbar.cpp
+@@ -25,6 +25,7 @@
+ #include <eda_draw_frame.h>
+ #include <functional>
+ #include <kiplatform/ui.h>
++#include <map>
+ #include <math/util.h>
+ #include <memory>
+ #include <pgm_base.h>
+@@ -476,6 +477,47 @@ void ACTION_TOOLBAR::DoSetToolTipText( const wxString& aTip )
+ }
+ 
+ 
++#ifdef __ANDROID__
++/// A word to put under the icon: there is no hovering over a touch screen to read a tooltip
++static wxString touchLabel( const TOOL_ACTION& aAction )
++{
++    static const std::map<std::string, wxString> labels = {
++        { "common.Interactive.selectSetRect", wxS( "Select" ) },
++        { "common.Interactive.selectSetLasso", wxS( "Lasso" ) },
++        { "common.Interactive.deleteTool", wxS( "Delete" ) },
++        { "common.Interactive.measureTool", wxS( "Measure" ) },
++        { "common.Control.toggleGrid", wxS( "Grid" ) },
++        { "common.Control.showProperties", wxS( "Details" ) },
++        { "common.Control.metricUnits", wxS( "mm" ) },
++        { "common.Control.imperialUnits", wxS( "inch" ) },
++        { "common.Control.mils", wxS( "mils" ) },
++        { "eeschema.EditorTool.showHierarchy", wxS( "Sheets" ) },
++        { "eeschema.InteractiveDrawing.placeSymbol", wxS( "Part" ) },
++        { "eeschema.InteractiveDrawing.placePowerSymbol", wxS( "Power" ) },
++        { "eeschema.InteractiveDrawingLineWireBus.drawWires", wxS( "Wire" ) },
++        { "eeschema.InteractiveDrawing.placeJunction", wxS( "Joint" ) },
++        { "eeschema.InteractiveDrawing.placeNoConnect", wxS( "No pin" ) },
++        { "eeschema.InteractiveDrawing.placeLabel", wxS( "Label" ) },
++        { "eeschema.InteractiveDrawing.placeGlobalLabel", wxS( "Global" ) },
++        { "eeschema.InteractiveDrawing.placeSchematicText", wxS( "Text" ) },
++        { "pcbnew.EditorControl.placeFootprint", wxS( "Part" ) },
++        { "pcbnew.InteractiveRouter.SingleTrack", wxS( "Track" ) },
++        { "pcbnew.InteractiveDrawing.via", wxS( "Via" ) },
++        { "pcbnew.InteractiveDrawing.zone", wxS( "Zone" ) },
++        { "pcbnew.ZoneFiller.zoneFillAll", wxS( "Fill" ) },
++        { "pcbnew.InteractiveDrawing.line", wxS( "Line" ) },
++        { "pcbnew.InteractiveDrawing.rectangle", wxS( "Box" ) },
++        { "pcbnew.InteractiveDrawing.text", wxS( "Text" ) },
++        { "pcbnew.Control.showRatsnest", wxS( "Links" ) },
++        { "pcbnew.Control.showLayersManager", wxS( "Layers" ) } };
++
++    auto it = labels.find( aAction.GetName() );
++
++    return it == labels.end() ? wxString() : it->second;
++}
++#endif
++
++
+ void ACTION_TOOLBAR::Add( const TOOL_ACTION& aAction )
+ {
+     wxASSERT_MSG( !aAction.CheckToolbarState( TOOLBAR_STATE::HIDDEN ),
+@@ -497,7 +539,14 @@ void ACTION_TOOLBAR::Add( const TOOL_ACTION& aAction, bool aIsToggleEntry, bool
+     int toolId = aAction.GetUIId();
+     int iconSize = Pgm().GetCommonSettings()->m_Appearance.toolbar_icon_size;
+ 
+-    AddTool( toolId, wxEmptyString,
++    wxString label;
++
++#ifdef __ANDROID__
++    if( GetWindowStyle() & wxAUI_TB_VERTICAL )
++        label = touchLabel( aAction );
++#endif
++
++    AddTool( toolId, label,
+              KiBitmapBundleDef( aAction.GetIcon(), iconSize ),
+              KiDisabledBitmapBundleDef( aAction.GetIcon(), iconSize ),
+              aIsToggleEntry ? wxITEM_CHECK : wxITEM_NORMAL,
+@@ -635,6 +684,10 @@ void ACTION_TOOLBAR::doSelectAction( ACTION_GROUP* aGroup, const TOOL_ACTION& aA
+ 
+     // Update the item information
+     item->SetShortHelp( aAction.GetButtonTooltip() );
++#ifdef __ANDROID__
++    if( GetWindowStyle() & wxAUI_TB_VERTICAL )
++        item->SetLabel( touchLabel( aAction ) );
++#endif
+     item->SetBitmap( KiBitmapBundleDef( aAction.GetIcon(), iconSize ) );
+     item->SetDisabledBitmap( KiDisabledBitmapBundleDef( aAction.GetIcon(), iconSize ) );
+ 
+diff --git a/kicad/dialogs/panel_kicad_launcher.cpp b/kicad/dialogs/panel_kicad_launcher.cpp
+index d30645be..0cddc392 100644
+--- a/kicad/dialogs/panel_kicad_launcher.cpp
++++ b/kicad/dialogs/panel_kicad_launcher.cpp
+@@ -31,6 +31,7 @@
+ #include <file_history.h>
+ #include <wx/button.h>
+ #include <wx/filename.h>
++#include <project.h>
+ #endif
+ 
+ #include "panel_kicad_launcher.h"
+@@ -105,6 +106,11 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
+         m_toolsSizer->SetRows( 0 );
+     }
+ 
++#ifdef __ANDROID__
++    createHomeScreen();
++    return;
++#endif
++
+     wxFont titleFont = wxSystemSettings::GetFont( wxSYS_DEFAULT_GUI_FONT );
+ #ifndef __WXGTK__
+     titleFont.SetPointSize( titleFont.GetPointSize() + 2 );
+@@ -186,32 +192,148 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
+                 return btn;
+             };
+ 
++    addLauncher( KICAD_MANAGER_ACTIONS::editSchematic, BITMAPS::icon_eeschema,
++                 _( "Edit the project schematic" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::editSymbols, BITMAPS::icon_libedit,
++                 _( "Edit global and/or project schematic symbol libraries" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::editPCB, BITMAPS::icon_pcbnew,
++                 _( "Edit the project PCB design" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::editFootprints, BITMAPS::icon_modedit,
++                 _( "Edit global and/or project PCB footprint libraries" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::viewGerbers, BITMAPS::icon_gerbview,
++                 _( "Preview Gerber files" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::showCalculator, BITMAPS::icon_pcbcalculator,
++                 _( "Show tools for calculating resistance, current capacity, etc." ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::editDrawingSheet, BITMAPS::icon_pagelayout_editor,
++                 _( "Edit drawing sheet borders and title blocks for use in schematics and PCB designs" ) );
++
++    BITMAP_BUTTON* bb = addLauncher( KICAD_MANAGER_ACTIONS::showPluginManager, BITMAPS::icon_pcm,
++                                     _( "Manage downloadable packages from KiCad and 3rd party repositories" ),
++                                     KIPLATFORM::POLICY::GetPolicyBool( POLICY_KEY_PCM )
++                                            != KIPLATFORM::POLICY::PBOOL::DISABLED );
++
++    m_frame->SetPcmButton( bb );
++
++    Layout();
++}
++
++
+ #ifdef __ANDROID__
+-    // Start here: a new project, an existing one, or one of the last few
+-    addLauncher( KICAD_MANAGER_ACTIONS::newProject, BITMAPS::new_project_from_template,
+-                 _( "Start a new design" ) );
++void PANEL_KICAD_LAUNCHER::createHomeScreen()
++{
++    wxFont normalFont = wxSystemSettings::GetFont( wxSYS_DEFAULT_GUI_FONT );
++    wxFont bigFont = normalFont.Scaled( 1.3f ).Bold();
++    wxFont headingFont = normalFont.Scaled( 1.6f ).Bold();
+ 
+-    addLauncher( KICAD_MANAGER_ACTIONS::openProject, BITMAPS::open_project,
+-                 _( "Open a saved design" ) );
++    wxBoxSizer* start = new wxBoxSizer( wxVERTICAL );
++    wxBoxSizer* projects = new wxBoxSizer( wxVERTICAL );
++
++    auto heading =
++            [&]( wxSizer* aSizer, const wxString& aText, const wxFont& aFont )
++            {
++                wxStaticText* text = new wxStaticText( m_scrolledWindow, wxID_ANY, aText );
++                text->SetFont( aFont );
++                aSizer->Add( text, 0, wxTOP | wxBOTTOM, FromDIP( 8 ) );
++            };
++
++    auto button =
++            [&]( const wxString& aText, int aHeight ) -> wxButton*
++            {
++                wxButton* btn = new wxButton( m_scrolledWindow, m_nextLauncherId++, aText );
++                btn->SetMinSize( FromDIP( wxSize( 140, aHeight ) ) );
++                return btn;
++            };
++
++    // A button that runs one of the project manager's actions
++    auto actionButton =
++            [&]( const TOOL_ACTION& aAction, const wxString& aText, int aHeight ) -> wxButton*
++            {
++                wxButton* btn = button( aText, aHeight );
++                int       id = btn->GetId();
++
++                m_actionForId[id] = &aAction;
++
++                // The action can rebuild this screen, so leave the click handler first
++                btn->Bind( wxEVT_BUTTON,
++                           [this, id]( wxCommandEvent& )
++                           {
++                               CallAfter(
++                                       [this, id]()
++                                       {
++                                           wxCommandEvent click( wxEVT_BUTTON, id );
++                                           onLauncherButtonClick( click );
++                                       } );
++                           } );
++                return btn;
++            };
++
++    heading( start, _( "Start" ), headingFont );
++
++    wxButton* newProject = actionButton( KICAD_MANAGER_ACTIONS::newProject, _( "+  New project" ), 80 );
++    newProject->SetFont( bigFont );
++    newProject->SetBackgroundColour( wxColour( 61, 139, 253 ) );
++    newProject->SetForegroundColour( *wxWHITE );
++    start->Add( newProject, 0, wxEXPAND | wxBOTTOM, FromDIP( 10 ) );
++
++    wxButton* openProject = actionButton( KICAD_MANAGER_ACTIONS::openProject, _( "Open project" ), 80 );
++    openProject->SetFont( bigFont );
++    start->Add( openProject, 0, wxEXPAND | wxBOTTOM, FromDIP( 10 ) );
++
++    start->Add( actionButton( KICAD_MANAGER_ACTIONS::importLibraryPackage, _( "Import part (.zip)" ), 56 ),
++                0, wxEXPAND, 0 );
++
++    heading( start, _( "Tools" ), bigFont );
++
++    wxGridSizer* tools = new wxGridSizer( 2, FromDIP( wxSize( 8, 8 ) ) );
++
++    tools->Add( actionButton( KICAD_MANAGER_ACTIONS::editSymbols, _( "Symbols" ), 52 ), 0, wxEXPAND );
++    tools->Add( actionButton( KICAD_MANAGER_ACTIONS::editFootprints, _( "Footprints" ), 52 ), 0, wxEXPAND );
++    tools->Add( actionButton( KICAD_MANAGER_ACTIONS::viewGerbers, _( "Gerber viewer" ), 52 ), 0, wxEXPAND );
++    tools->Add( actionButton( KICAD_MANAGER_ACTIONS::showCalculator, _( "Calculator" ), 52 ), 0, wxEXPAND );
++    start->Add( tools, 0, wxEXPAND, 0 );
++
++    wxString current = m_frame->Prj().GetProjectName();
++
++    if( !current.IsEmpty() )
++    {
++        heading( projects, current, headingFont );
++
++        wxBoxSizer* steps = new wxBoxSizer( wxHORIZONTAL );
++        wxButton*   schematic = actionButton( KICAD_MANAGER_ACTIONS::editSchematic, _( "1. Schematic" ), 80 );
++        wxButton*   board = actionButton( KICAD_MANAGER_ACTIONS::editPCB, _( "2. PCB layout" ), 80 );
++
++        schematic->SetFont( bigFont );
++        board->SetFont( bigFont );
++        steps->Add( schematic, 1, wxRIGHT, FromDIP( 10 ) );
++        steps->Add( board, 1 );
++        projects->Add( steps, 0, wxEXPAND | wxBOTTOM, FromDIP( 16 ) );
++    }
++
++    heading( projects, _( "Recent projects" ), bigFont );
+ 
+     FILE_HISTORY& history = m_frame->GetFileHistory();
+     int           shown = 0;
+ 
+-    for( size_t i = 0; i < history.GetCount() && shown < 3; ++i )
++    for( size_t i = 0; i < history.GetCount() && shown < 5; ++i )
+     {
+         wxFileName project( history.GetHistoryFile( i ) );
+ 
+-        if( !project.FileExists() )
++        if( !project.FileExists() || project.GetName() == current )
+             continue;
+ 
+-        wxButton* recent = new wxButton( m_scrolledWindow, wxID_ANY, project.GetName() );
++        wxString  folder = project.GetDirs().IsEmpty() ? wxString() : project.GetDirs().Last();
++        wxButton* recent = button( project.GetName() + wxS( "      " ) + folder, 64 );
+         recent->SetToolTip( project.GetFullPath() );
+-        recent->SetMinSize( FromDIP( wxSize( 240, 44 ) ) );
+ 
+         recent->Bind( wxEVT_BUTTON,
+                       [this, project]( wxCommandEvent& )
+                       {
+-                          // Loading can rebuild this panel, so leave the click handler first
+                           KICAD_MANAGER_FRAME* frame = m_frame;
+                           frame->CallAfter(
+                                   [frame, project]()
+@@ -220,42 +342,27 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
+                                   } );
+                       } );
+ 
+-        m_toolsSizer->AddSpacer( 1 );
+-        m_toolsSizer->Add( recent, 0, wxALIGN_CENTER_VERTICAL );
++        projects->Add( recent, 0, wxEXPAND | wxBOTTOM, FromDIP( 8 ) );
+         ++shown;
+     }
+-#endif
+-
+-    addLauncher( KICAD_MANAGER_ACTIONS::editSchematic, BITMAPS::icon_eeschema,
+-                 _( "Edit the project schematic" ) );
+-
+-    addLauncher( KICAD_MANAGER_ACTIONS::editSymbols, BITMAPS::icon_libedit,
+-                 _( "Edit global and/or project schematic symbol libraries" ) );
+-
+-    addLauncher( KICAD_MANAGER_ACTIONS::editPCB, BITMAPS::icon_pcbnew,
+-                 _( "Edit the project PCB design" ) );
+-
+-    addLauncher( KICAD_MANAGER_ACTIONS::editFootprints, BITMAPS::icon_modedit,
+-                 _( "Edit global and/or project PCB footprint libraries" ) );
+-
+-    addLauncher( KICAD_MANAGER_ACTIONS::viewGerbers, BITMAPS::icon_gerbview,
+-                 _( "Preview Gerber files" ) );
+ 
+-    addLauncher( KICAD_MANAGER_ACTIONS::showCalculator, BITMAPS::icon_pcbcalculator,
+-                 _( "Show tools for calculating resistance, current capacity, etc." ) );
++    if( shown == 0 )
++    {
++        heading( projects, current.IsEmpty() ? _( "Projects you open will be listed here." )
++                                             : _( "No other recent projects." ),
++                 normalFont );
++    }
+ 
+-    addLauncher( KICAD_MANAGER_ACTIONS::editDrawingSheet, BITMAPS::icon_pagelayout_editor,
+-                 _( "Edit drawing sheet borders and title blocks for use in schematics and PCB designs" ) );
++    projects->SetMinSize( FromDIP( wxSize( 360, -1 ) ) );
+ 
+-    BITMAP_BUTTON* bb = addLauncher( KICAD_MANAGER_ACTIONS::showPluginManager, BITMAPS::icon_pcm,
+-                                     _( "Manage downloadable packages from KiCad and 3rd party repositories" ),
+-                                     KIPLATFORM::POLICY::GetPolicyBool( POLICY_KEY_PCM )
+-                                            != KIPLATFORM::POLICY::PBOOL::DISABLED );
+-
+-    m_frame->SetPcmButton( bb );
++    m_toolsSizer->Add( start, 0, wxEXPAND | wxRIGHT, FromDIP( 24 ) );
++    m_toolsSizer->Add( projects, 1, wxEXPAND );
+ 
++    m_scrolledWindow->Layout();
++    m_scrolledWindow->FitInside();
+     Layout();
+ }
++#endif
+ 
+ 
+ void PANEL_KICAD_LAUNCHER::onThemeChanged( wxSysColourChangedEvent& aEvent )
+diff --git a/kicad/dialogs/panel_kicad_launcher.h b/kicad/dialogs/panel_kicad_launcher.h
+index 770615ec..adaffd03 100644
+--- a/kicad/dialogs/panel_kicad_launcher.h
++++ b/kicad/dialogs/panel_kicad_launcher.h
+@@ -38,6 +38,12 @@ public:
+     void CreateLaunchers();
+ 
+ private:
++#ifdef __ANDROID__
++    /// The touch home screen: start and tools on one side, projects on the other
++    void createHomeScreen();
++
++#endif
++
+     void onThemeChanged( wxSysColourChangedEvent& aEvent );
+     void onLauncherButtonClick( wxCommandEvent& aEvent );
+ 
+diff --git a/kicad/kicad_manager_frame.cpp b/kicad/kicad_manager_frame.cpp
+index 42336d0a..8da0a191 100644
+--- a/kicad/kicad_manager_frame.cpp
++++ b/kicad/kicad_manager_frame.cpp
+@@ -920,6 +920,15 @@ bool KICAD_MANAGER_FRAME::CloseProject( bool aSave )
+     m_projectTreePane->EmptyTreePrj();
+     HideTabsIfNeeded();
+ 
++#ifdef __ANDROID__
++    // The home screen shows the open project
++    CallAfter(
++            [this]()
++            {
++                m_launcher->CreateLaunchers();
++            } );
++#endif
++
+     return true;
+ }
+ 
+@@ -1090,6 +1099,16 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
+     // Now that we have a new project, trigger a library preload, which will load in any
+     // project-specific symbol and footprint libraries into the manager
+     PreloadAllLibraries();
++
++#ifdef __ANDROID__
++    // The home screen shows the open project
++    CallAfter(
++            [this]()
++            {
++                m_launcher->CreateLaunchers();
++            } );
++#endif
++
+     return true;
+ }
+ 
+diff --git a/pcbnew/toolbars_pcb_editor.cpp b/pcbnew/toolbars_pcb_editor.cpp
+index 82e03ec6..ca7c2e64 100644
+--- a/pcbnew/toolbars_pcb_editor.cpp
++++ b/pcbnew/toolbars_pcb_editor.cpp
+@@ -139,6 +139,37 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
+     TOOLBAR_CONFIGURATION config;
+ 
+     // clang-format off
++#ifdef __ANDROID__
++    // Only the tools used all the time, the rest stay in the menus
++    if( aToolbar == TOOLBAR_LOC::LEFT )
++    {
++        config.AppendAction( ACTIONS::toggleGrid )
++              .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Units" ) )
++                            .AddAction( ACTIONS::millimetersUnits )
++                            .AddAction( ACTIONS::milsUnits ) )
++              .AppendAction( PCB_ACTIONS::showRatsnest )
++              .AppendAction( PCB_ACTIONS::showLayersManager )
++              .AppendAction( ACTIONS::showProperties );
++        return config;
++    }
++
++    if( aToolbar == TOOLBAR_LOC::RIGHT )
++    {
++        config.AppendAction( ACTIONS::selectSetRect )
++              .AppendAction( PCB_ACTIONS::placeFootprint )
++              .AppendAction( PCB_ACTIONS::routeSingleTrack )
++              .AppendAction( PCB_ACTIONS::drawVia )
++              .AppendAction( PCB_ACTIONS::drawZone )
++              .AppendAction( PCB_ACTIONS::zoneFillAll )
++              .AppendAction( PCB_ACTIONS::drawLine )
++              .AppendAction( PCB_ACTIONS::drawRectangle )
++              .AppendAction( PCB_ACTIONS::placeText )
++              .AppendAction( ACTIONS::measureTool )
++              .AppendAction( ACTIONS::deleteTool );
++        return config;
++    }
++#endif
++
+     switch( aToolbar )
+     {
+     case TOOLBAR_LOC::LEFT:
+-- 
+2.43.0
+
