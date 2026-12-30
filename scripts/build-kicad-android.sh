@@ -8,14 +8,15 @@ source "$(dirname "$0")/env.sh"
 SRC="$KA_ROOT/kicad"
 BUILD="$KA_ROOT/build/kicad-android"
 DEPS="$KA_ROOT/deps/vcpkg_installed/arm64-android"
-HOSTDEPS="$KA_ROOT/deps/vcpkg_installed/$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)-osx"
+HOSTDEPS="$KA_ROOT/deps/vcpkg_installed/$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64)-$([ "$(uname -s)" = Linux ] && echo linux || echo osx)"
 WX="$KA_ROOT/build/install/android"
 
 # lemon generates parsers during the build, so it must run on the host
 HOST_LEMON="$KA_ROOT/build/host-tools/lemon"
 if [ ! -x "$HOST_LEMON" ] || [ "$SRC/thirdparty/lemon/lemon.c" -nt "$HOST_LEMON" ]; then
     mkdir -p "$(dirname "$HOST_LEMON")"
-    xcrun clang -O2 -w -o "$HOST_LEMON" "$SRC/thirdparty/lemon/lemon.c"
+    HOST_CC=cc; [ "$(uname -s)" = Darwin ] && HOST_CC="xcrun clang"
+    $HOST_CC -O2 -w -o "$HOST_LEMON" "$SRC/thirdparty/lemon/lemon.c"
 fi
 
 # -z global (DF_1_GLOBAL): bionic's global lookup group holds only the executable and libraries

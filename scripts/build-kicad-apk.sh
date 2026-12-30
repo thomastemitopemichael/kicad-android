@@ -9,7 +9,7 @@ BUILD="$KA_ROOT/build/kicad-android"
 OUT="$KA_ROOT/build/kicad-apk"
 LIBSTAGE="$KA_ROOT/build/kicad-apk-libs"
 ABI="$KA_ANDROID_ABI"
-STRIP="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
+STRIP="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/bin/llvm-strip"
 
 rm -rf "$OUT" "$LIBSTAGE"
 mkdir -p "$OUT/libs/$ABI" "$LIBSTAGE"
@@ -106,7 +106,7 @@ cat > "$OUT/deployment-settings.json" <<EOF
    "tool-prefix": "llvm",
    "useLLVM": true,
    "toolchain-version": "clang",
-   "ndk-host": "darwin-x86_64",
+   "ndk-host": "$KA_NDK_HOST",
    "abi": "$ABI",
    "architectures": { "$ABI": "aarch64-linux-android" },
    "android-extra-libs": "$EXTRA_CSV",
@@ -129,7 +129,7 @@ cat > "$OUT/deployment-settings.json" <<EOF
    "extraPrefixDirs": [ "$QT_ANDROID_PATH", "$LIBSTAGE" ],
    "extraLibraryDirs": [ "$LIBSTAGE" ],
    "zstdCompression": false,
-   "stdcpp-path": "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/"
+   "stdcpp-path": "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/sysroot/usr/lib/"
 }
 EOF
 

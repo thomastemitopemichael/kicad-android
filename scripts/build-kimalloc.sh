@@ -9,7 +9,7 @@ MI_VERSION=3.5.3
 MI_SHA512=ef24d926153eb81c95e6c79c335eed12c6e14523a2dd817faddc3f666909a244eab5f4be43cc01a6d8c8d62b5695d29fb535b3762128cdef50a7ee55302b2886
 OUT="$KA_ROOT/build/kimalloc"
 SRC="$OUT/src/mimalloc-$MI_VERSION"
-T="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64"
+T="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST"
 TARGET="--target=aarch64-linux-android$KA_ANDROID_API"
 
 mkdir -p "$OUT/src"

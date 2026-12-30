@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   deps:
-    runs-on: macos-15-intel  # Apple-silicon runners were not being assigned
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
@@ -27,12 +27,17 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Install build tools
         run: |
-          brew install autoconf autoconf-archive automake libtool bison pkgconf nasm ninja
+          sudo apt-get update
+          sudo apt-get install -y autoconf autoconf-archive automake libtool libltdl-dev bison flex gperf pkgconf nasm ninja-build
           mkdir -p toolchain/autotools/bin
-          ln -sf "$(brew --prefix pkgconf)/bin/pkgconf" toolchain/autotools/bin/pkgconf
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          ln -sf /usr/bin/pkgconf toolchain/autotools/bin/pkgconf
           echo "KA_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
 
       # boost-locale 1.92 does not configure with CMake 4.5, so use 4.4 for the libraries
@@ -55,8 +60,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: vcpkg-
+          key: vcpkg-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-linux-
 
       - name: Build libraries
         run: |
@@ -67,7 +72,7 @@ jobs:
         if: always()
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vcpkg-linux-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Keep error logs
         if: failure()

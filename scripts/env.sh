@@ -4,8 +4,21 @@
 export KA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 export KA_TOOLCHAIN="$KA_ROOT/toolchain"
 
-export JAVA_HOME="${KA_JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
+# Build machine: macOS (the original setup) or Linux (GitHub Actions)
+if [ "$(uname -s)" = Linux ]; then
+    export KA_NDK_HOST=linux-x86_64
+    KA_QT_HOST_DIR=gcc_64
+    KA_DEFAULT_SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+    KA_DEFAULT_JAVA="${JAVA_HOME:-}"
+else
+    export KA_NDK_HOST=darwin-x86_64
+    KA_QT_HOST_DIR=macos
+    KA_DEFAULT_SDK="$HOME/Library/Android/sdk"
+    KA_DEFAULT_JAVA="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+
+export JAVA_HOME="${KA_JAVA_HOME:-$KA_DEFAULT_JAVA}"
+export ANDROID_HOME="$KA_DEFAULT_SDK"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export ANDROID_NDK_VERSION="29.0.14206865"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
@@ -22,13 +35,13 @@ export KA_APP_ID="${KA_APP_ID:-org.kicad.kicad}"
 export KA_APP_LABEL="${KA_APP_LABEL:-KiCad}"
 
 # NDK linkers for the Rust platform crate (platform/), instead of absolute paths in .cargo/config
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android${KA_ANDROID_API}-clang"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/x86_64-linux-android${KA_ANDROID_API}-clang"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_AR="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/bin/aarch64-linux-android${KA_ANDROID_API}-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/bin/llvm-ar"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/bin/x86_64-linux-android${KA_ANDROID_API}-clang"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_AR="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$KA_NDK_HOST/bin/llvm-ar"
 
 export QT_VERSION="6.12.0"
-export QT_HOST_PATH="$KA_TOOLCHAIN/qt/$QT_VERSION/macos"
+export QT_HOST_PATH="$KA_TOOLCHAIN/qt/$QT_VERSION/$KA_QT_HOST_DIR"
 export QT_ANDROID_PATH="$KA_TOOLCHAIN/qt/$QT_VERSION/android_arm64_v8a"
 
 export VCPKG_ROOT="$KA_TOOLCHAIN/vcpkg"
