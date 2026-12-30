@@ -19,6 +19,7 @@ jobs:
     runs-on: macos-15-intel  # Apple-silicon runners were not being assigned
     timeout-minutes: 350
     env:
+      VCPKG_FORCE_SYSTEM_BINARIES: "1"
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +34,14 @@ jobs:
           ln -sf "$(brew --prefix pkgconf)/bin/pkgconf" toolchain/autotools/bin/pkgconf
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "KA_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      # boost-locale 1.92 does not configure with CMake 4.5, so use 4.4 for the libraries
+      - name: Install CMake 4.4
+        run: |
+          python3 -m venv toolchain/venv
+          toolchain/venv/bin/pip install "cmake>=4.4,<4.5"
+          toolchain/venv/bin/cmake --version
+          echo "$PWD/toolchain/venv/bin" >> "$GITHUB_PATH"
 
       - name: Install Android NDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" > /dev/null || true
