@@ -23,7 +23,7 @@ jobs:
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
       CCACHE_DIR: ${{ github.workspace }}/ccache
-      CCACHE_MAXSIZE: 5G
+      CCACHE_MAXSIZE: 4G  # GitHub keeps 10 GB of caches in all
       KA_BUILD_TYPE: Release
       KA_ROUTERS: "0"
       KA_APP_ID: io.github.thomastemitopemichael.kicadandroid
@@ -56,11 +56,39 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "platforms;android-35" "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0" > /dev/null || true
           test -f "$ANDROID_HOME/ndk/29.0.14206865/source.properties"
 
+      # Downloads that never change between builds.  Change a key to fetch afresh.
+      - uses: actions/cache/restore@v4
+        id: qt
+        with:
+          path: toolchain/qt
+          key: qt-6.12.0-android-v1
+
       - name: Install Qt 6.12.0
+        if: steps.qt.outputs.cache-hit != 'true'
         run: |
           aqt install-qt linux desktop 6.12.0 linux_gcc_64 -O toolchain/qt
           aqt list-qt all_os android --modules 6.12.0 android_arm64_v8a || true
           aqt install-qt all_os android 6.12.0 android_arm64_v8a -m qtwebview -O toolchain/qt
+
+      # Saved before anything patches Qt, so the cached copy stays as downloaded
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: toolchain/qt
+          key: qt-6.12.0-android-v1
+
+      - uses: actions/cache@v4
+        with:
+          path: build/kicad-libs-*/*.tar.gz
+          key: kicad-libs-10.0.8-v1
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ hashFiles('android/**', 'scripts/build-kicad-apk.sh') }}
+          restore-keys: gradle-v1-
 
       - name: Fetch and patch sources
         run: |
