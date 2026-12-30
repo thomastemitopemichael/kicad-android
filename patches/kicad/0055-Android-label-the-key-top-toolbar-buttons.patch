@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 00:21:58 +0100
+Subject: [PATCH] Android: label the key buttons of the top toolbar
+
+---
+ common/tool/action_toolbar.cpp | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/common/tool/action_toolbar.cpp b/common/tool/action_toolbar.cpp
+index 4dce1435..9685a2cd 100644
+--- a/common/tool/action_toolbar.cpp
++++ b/common/tool/action_toolbar.cpp
+@@ -487,6 +487,12 @@ static wxString touchLabel( const TOOL_ACTION& aAction )
+         { "common.Interactive.deleteTool", wxS( "Delete" ) },
+         { "common.Interactive.measureTool", wxS( "Measure" ) },
+         { "common.Control.toggleGrid", wxS( "Grid" ) },
++        { "common.Control.save", wxS( "Save" ) },
++        { "common.Interactive.undo", wxS( "Undo" ) },
++        { "common.Interactive.redo", wxS( "Redo" ) },
++        { "common.Control.zoomFitScreen", wxS( "Fit" ) },
++        { "eeschema.EditorControl.showPcbNew", wxS( "Go to PCB" ) },
++        { "pcbnew.EditorControl.showEeschema", wxS( "Schematic" ) },
+         { "common.Control.showProperties", wxS( "Details" ) },
+         { "common.Control.metricUnits", wxS( "mm" ) },
+         { "common.Control.imperialUnits", wxS( "inch" ) },
+@@ -542,8 +548,7 @@ void ACTION_TOOLBAR::Add( const TOOL_ACTION& aAction, bool aIsToggleEntry, bool
+     wxString label;
+ 
+ #ifdef __ANDROID__
+-    if( GetWindowStyle() & wxAUI_TB_VERTICAL )
+-        label = touchLabel( aAction );
++    label = touchLabel( aAction );
+ #endif
+ 
+     AddTool( toolId, label,
+@@ -685,8 +690,7 @@ void ACTION_TOOLBAR::doSelectAction( ACTION_GROUP* aGroup, const TOOL_ACTION& aA
+     // Update the item information
+     item->SetShortHelp( aAction.GetButtonTooltip() );
+ #ifdef __ANDROID__
+-    if( GetWindowStyle() & wxAUI_TB_VERTICAL )
+-        item->SetLabel( touchLabel( aAction ) );
++    item->SetLabel( touchLabel( aAction ) );
+ #endif
+     item->SetBitmap( KiBitmapBundleDef( aAction.GetIcon(), iconSize ) );
+     item->SetDisabledBitmap( KiDisabledBitmapBundleDef( aAction.GetIcon(), iconSize ) );
+-- 
+2.43.0
+
