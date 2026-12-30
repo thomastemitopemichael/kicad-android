@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 23:15:54 +0100
+Subject: [PATCH] Android: New, Open and recent projects on the home screen
+
+---
+ kicad/dialogs/panel_kicad_launcher.cpp | 45 ++++++++++++++++++++++++++
+ 1 file changed, 45 insertions(+)
+
+diff --git a/kicad/dialogs/panel_kicad_launcher.cpp b/kicad/dialogs/panel_kicad_launcher.cpp
+index adc4b86d..d30645be 100644
+--- a/kicad/dialogs/panel_kicad_launcher.cpp
++++ b/kicad/dialogs/panel_kicad_launcher.cpp
+@@ -27,6 +27,11 @@
+ #include <tools/kicad_manager_control.h>
+ #include <widgets/bitmap_button.h>
+ #include <wx/stattext.h>
++#ifdef __ANDROID__
++#include <file_history.h>
++#include <wx/button.h>
++#include <wx/filename.h>
++#endif
+ 
+ #include "panel_kicad_launcher.h"
+ 
+@@ -181,6 +186,46 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
+                 return btn;
+             };
+ 
++#ifdef __ANDROID__
++    // Start here: a new project, an existing one, or one of the last few
++    addLauncher( KICAD_MANAGER_ACTIONS::newProject, BITMAPS::new_project_from_template,
++                 _( "Start a new design" ) );
++
++    addLauncher( KICAD_MANAGER_ACTIONS::openProject, BITMAPS::open_project,
++                 _( "Open a saved design" ) );
++
++    FILE_HISTORY& history = m_frame->GetFileHistory();
++    int           shown = 0;
++
++    for( size_t i = 0; i < history.GetCount() && shown < 3; ++i )
++    {
++        wxFileName project( history.GetHistoryFile( i ) );
++
++        if( !project.FileExists() )
++            continue;
++
++        wxButton* recent = new wxButton( m_scrolledWindow, wxID_ANY, project.GetName() );
++        recent->SetToolTip( project.GetFullPath() );
++        recent->SetMinSize( FromDIP( wxSize( 240, 44 ) ) );
++
++        recent->Bind( wxEVT_BUTTON,
++                      [this, project]( wxCommandEvent& )
++                      {
++                          // Loading can rebuild this panel, so leave the click handler first
++                          KICAD_MANAGER_FRAME* frame = m_frame;
++                          frame->CallAfter(
++                                  [frame, project]()
++                                  {
++                                      frame->LoadProject( project );
++                                  } );
++                      } );
++
++        m_toolsSizer->AddSpacer( 1 );
++        m_toolsSizer->Add( recent, 0, wxALIGN_CENTER_VERTICAL );
++        ++shown;
++    }
++#endif
++
+     addLauncher( KICAD_MANAGER_ACTIONS::editSchematic, BITMAPS::icon_eeschema,
+                  _( "Edit the project schematic" ) );
+ 
+-- 
+2.43.0
+
