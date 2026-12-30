@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 00:23:18 +0100
+Subject: [PATCH] Android: label Export, Print and 3D view
+
+---
+ common/tool/action_toolbar.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/common/tool/action_toolbar.cpp b/common/tool/action_toolbar.cpp
+index 9685a2cd..b660321d 100644
+--- a/common/tool/action_toolbar.cpp
++++ b/common/tool/action_toolbar.cpp
+@@ -491,6 +491,9 @@ static wxString touchLabel( const TOOL_ACTION& aAction )
+         { "common.Interactive.undo", wxS( "Undo" ) },
+         { "common.Interactive.redo", wxS( "Redo" ) },
+         { "common.Control.zoomFitScreen", wxS( "Fit" ) },
++        { "common.Control.print", wxS( "Print" ) },
++        { "common.Control.plot", wxS( "Export" ) },
++        { "common.Control.show3DViewer", wxS( "3D view" ) },
+         { "eeschema.EditorControl.showPcbNew", wxS( "Go to PCB" ) },
+         { "pcbnew.EditorControl.showEeschema", wxS( "Schematic" ) },
+         { "common.Control.showProperties", wxS( "Details" ) },
+-- 
+2.43.0
+
