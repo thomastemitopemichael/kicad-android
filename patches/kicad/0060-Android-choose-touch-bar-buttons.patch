@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 08:17:08 +0100
+Subject: [PATCH] Android: let the user pick extra buttons for the on-screen
+ bar
+
+---
+ common/eda_draw_frame.cpp | 207 ++++++++++++++++++++++++++++++++++----
+ 1 file changed, 185 insertions(+), 22 deletions(-)
+
+diff --git a/common/eda_draw_frame.cpp b/common/eda_draw_frame.cpp
+index f6952f66..63c0d629 100644
+--- a/common/eda_draw_frame.cpp
++++ b/common/eda_draw_frame.cpp
+@@ -71,7 +71,13 @@
+ #include <project.h>
+ #include <wx/event.h>
+ #ifdef __ANDROID__
++#include <algorithm>
++#include <tool/action_manager.h>
+ #include <wx/button.h>
++#include <wx/checkbox.h>
++#include <wx/dialog.h>
++#include <wx/ffile.h>
++#include <wx/stattext.h>
+ #include <wx/panel.h>
+ #include <wx/sizer.h>
+ #endif
+@@ -953,39 +959,196 @@ void EDA_DRAW_FRAME::UpdateMsgPanel()
+ #ifdef __ANDROID__
+ void EDA_DRAW_FRAME::addTouchBar( const TOOL_ACTION& aRotate )
+ {
++    // One of the extra buttons the user can switch on.  An empty action name means that the
++    // editor does not have it.
++    struct EXTRA
++    {
++        const char* label;
++        const char* sch;
++        const char* pcb;
++    };
++
++    static const EXTRA extras[] = {
++        { "Undo", "common.Interactive.undo", "common.Interactive.undo" },
++        { "Redo", "common.Interactive.redo", "common.Interactive.redo" },
++        { "Delete", "common.Interactive.delete", "common.Interactive.delete" },
++        { "Copy", "common.Interactive.copy", "common.Interactive.copy" },
++        { "Paste", "common.Interactive.paste", "common.Interactive.paste" },
++        { "Duplicate", "common.Interactive.duplicate", "common.Interactive.duplicate" },
++        { "Move", "eeschema.InteractiveMove.move", "pcbnew.InteractiveMove.move" },
++        { "Edit", "eeschema.InteractiveEdit.properties", "pcbnew.InteractiveEdit.properties" },
++        { "Wire", "eeschema.InteractiveDrawingLineWireBus.drawWires", "" },
++        { "Mirror", "eeschema.InteractiveEdit.mirrorH", "" },
++        { "Track", "", "pcbnew.InteractiveRouter.SingleTrack" },
++        { "Flip side", "", "pcbnew.InteractiveEdit.flip" },
++        { "Fit", "common.Control.zoomFitScreen", "common.Control.zoomFitScreen" },
++        { "Zoom +", "common.Control.zoomInCenter", "common.Control.zoomInCenter" },
++        { "Zoom -", "common.Control.zoomOutCenter", "common.Control.zoomOutCenter" }
++    };
++
++    static const size_t maxExtras = 6;
++
++    const bool     isSch = aRotate.GetName().rfind( "eeschema", 0 ) == 0;
++    const wxString store = PATHS::GetUserSettingsPath()
++                           + ( isSch ? wxS( "/touch_buttons_sch.txt" )
++                                     : wxS( "/touch_buttons_pcb.txt" ) );
++
+     wxPanel*    bar = new wxPanel( this );
+-    wxBoxSizer* sizer = new wxBoxSizer( wxHORIZONTAL );
++    wxBoxSizer* rows = new wxBoxSizer( wxVERTICAL );
++    wxBoxSizer* extraRow = new wxBoxSizer( wxHORIZONTAL );
++    wxBoxSizer* mainRow = new wxBoxSizer( wxHORIZONTAL );
+ 
+     auto add =
+-            [&]( const wxString& aLabel, const TOOL_ACTION& aAction, int aWidth )
++            [this, bar]( wxSizer* aRow, const wxString& aLabel, const TOOL_ACTION* aAction,
++                         int aWidth ) -> wxButton*
+             {
+                 wxButton* button = new wxButton( bar, wxID_ANY, aLabel );
+                 button->SetMinSize( FromDIP( wxSize( aWidth, 44 ) ) );
+ 
+-                const TOOL_ACTION* action = &aAction;
++                if( aAction )
++                {
++                    button->Bind( wxEVT_BUTTON,
++                                  [this, aAction]( wxCommandEvent& )
++                                  {
++                                      if( m_toolManager )
++                                          m_toolManager->RunAction( *aAction );
++                                  } );
++                }
++
++                aRow->Add( button, 0, wxALL, FromDIP( 3 ) );
++                return button;
++            };
++
++    // The chosen extra buttons, one label per line
++    auto load =
++            [store]() -> wxArrayString
++            {
++                wxString text;
++                wxFFile  file;
+ 
+-                button->Bind( wxEVT_BUTTON,
+-                              [this, action]( wxCommandEvent& )
+-                              {
+-                                  if( m_toolManager )
+-                                      m_toolManager->RunAction( *action );
+-                              } );
++                if( wxFileExists( store ) && file.Open( store, wxS( "rb" ) ) )
++                    file.ReadAll( &text );
+ 
+-                sizer->Add( button, 0, wxALL, FromDIP( 3 ) );
++                return wxSplit( text, '\n', '\0' );
+             };
+ 
+-    sizer->AddStretchSpacer();
+-    add( wxString::FromUTF8( "\u2190" ), ACTIONS::cursorLeft, 64 );
+-    add( wxString::FromUTF8( "\u2191" ), ACTIONS::cursorUp, 64 );
+-    add( wxString::FromUTF8( "\u2193" ), ACTIONS::cursorDown, 64 );
+-    add( wxString::FromUTF8( "\u2192" ), ACTIONS::cursorRight, 64 );
+-    sizer->AddSpacer( FromDIP( 20 ) );
+-    add( _( "Rotate" ), aRotate, 96 );
+-    add( _( "Cancel" ), ACTIONS::cancelInteractive, 96 );
+-    add( _( "Place here" ), ACTIONS::cursorClick, 140 );
+-    sizer->AddStretchSpacer();
+-
+-    bar->SetSizerAndFit( sizer );
++    auto fill =
++            [this, bar, extraRow, add, load, isSch]()
++            {
++                extraRow->Clear( true );
++
++                const wxArrayString chosen = load();
++
++                if( !m_toolManager )
++                    return;
++
++                extraRow->AddStretchSpacer();
++
++                for( const EXTRA& extra : extras )
++                {
++                    const char* name = isSch ? extra.sch : extra.pcb;
++
++                    if( !*name || chosen.Index( extra.label ) == wxNOT_FOUND )
++                        continue;
++
++                    if( TOOL_ACTION* action = m_toolManager->GetActionManager()->FindAction( name ) )
++                        add( extraRow, extra.label, action, 104 );
++                }
++
++                extraRow->AddStretchSpacer();
++            };
++
++    mainRow->AddStretchSpacer();
++    add( mainRow, wxString::FromUTF8( "\u2190" ), &ACTIONS::cursorLeft, 64 );
++    add( mainRow, wxString::FromUTF8( "\u2191" ), &ACTIONS::cursorUp, 64 );
++    add( mainRow, wxString::FromUTF8( "\u2193" ), &ACTIONS::cursorDown, 64 );
++    add( mainRow, wxString::FromUTF8( "\u2192" ), &ACTIONS::cursorRight, 64 );
++    mainRow->AddSpacer( FromDIP( 20 ) );
++    add( mainRow, _( "Rotate" ), &aRotate, 96 );
++    add( mainRow, _( "Cancel" ), &ACTIONS::cancelInteractive, 96 );
++    add( mainRow, _( "Place here" ), &ACTIONS::cursorClick, 140 );
++    mainRow->AddSpacer( FromDIP( 20 ) );
++    wxButton* choose = add( mainRow, _( "Buttons..." ), nullptr, 110 );
++    mainRow->AddStretchSpacer();
++
++    choose->Bind(
++            wxEVT_BUTTON,
++            [this, bar, rows, fill, load, store, isSch]( wxCommandEvent& )
++            {
++                wxDialog    dlg( this, wxID_ANY, _( "Choose your buttons" ) );
++                wxBoxSizer* top = new wxBoxSizer( wxVERTICAL );
++                wxGridSizer* grid = new wxGridSizer( 3, FromDIP( 6 ), FromDIP( 24 ) );
++
++                const wxArrayString                        chosen = load();
++                std::vector<std::pair<wxCheckBox*, wxString>> boxes;
++
++                top->Add( new wxStaticText( &dlg, wxID_ANY, _( "Tick up to 6." ) ), 0,
++                          wxALL, FromDIP( 12 ) );
++
++                for( const EXTRA& extra : extras )
++                {
++                    if( !*( isSch ? extra.sch : extra.pcb ) )
++                        continue;
++
++                    wxCheckBox* box = new wxCheckBox( &dlg, wxID_ANY, extra.label );
++                    box->SetMinSize( FromDIP( wxSize( 150, 44 ) ) );
++                    box->SetValue( chosen.Index( extra.label ) != wxNOT_FOUND );
++                    grid->Add( box );
++                    boxes.emplace_back( box, extra.label );
++                }
++
++                // Untick a box that would go over the limit
++                dlg.Bind( wxEVT_CHECKBOX,
++                          [&boxes]( wxCommandEvent& aEvent )
++                          {
++                              size_t count = std::count_if( boxes.begin(), boxes.end(),
++                                      []( const auto& aBox )
++                                      {
++                                          return aBox.first->GetValue();
++                                      } );
++
++                              if( count > maxExtras )
++                                  static_cast<wxCheckBox*>( aEvent.GetEventObject() )->SetValue( false );
++                          } );
++
++                top->Add( grid, 0, wxLEFT | wxRIGHT, FromDIP( 12 ) );
++                top->Add( dlg.CreateButtonSizer( wxOK | wxCANCEL ), 0, wxEXPAND | wxALL,
++                          FromDIP( 12 ) );
++                dlg.SetSizerAndFit( top );
++                dlg.CentreOnParent();
++
++                if( dlg.ShowModal() != wxID_OK )
++                    return;
++
++                wxString text;
++
++                for( const auto& [box, label] : boxes )
++                {
++                    if( box->GetValue() )
++                        text << label << '\n';
++                }
++
++                wxFFile file( store, wxS( "wb" ) );
++
++                if( file.IsOpened() )
++                {
++                    file.Write( text );
++                    file.Close();
++                }
++
++                fill();
++                bar->Layout();
++
++                const wxSize best = rows->GetMinSize();
++
++                m_auimgr.GetPane( bar ).MinSize( -1, best.y ).BestSize( best );
++                m_auimgr.Update();
++            } );
++
++    rows->Add( extraRow, 0, wxEXPAND );
++    rows->Add( mainRow, 0, wxEXPAND );
++    fill();
++    bar->SetSizerAndFit( rows );
+ 
+     m_auimgr.AddPane( bar, wxAuiPaneInfo()
+                                    .Name( wxS( "TouchBar" ) )
+-- 
+2.43.0
+
