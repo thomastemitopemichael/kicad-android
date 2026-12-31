@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 07:08:06 +0100
+Subject: [PATCH] Android: show the common parts and scroll the list smoothly
+
+The Common group was filled before its libraries had loaded, so it was empty.
+A touch no longer selects a row (and load its previews) until it proves to be a
+tap, two quick flicks no longer place a part, and a flick coasts.
+---
+ common/lib_tree_model_adapter.cpp         |   9 ++
+ common/widgets/lib_tree.cpp               | 112 ++++++++++++++++++----
+ eeschema/widgets/panel_symbol_chooser.cpp |  11 +++
+ 3 files changed, 113 insertions(+), 19 deletions(-)
+
+diff --git a/common/lib_tree_model_adapter.cpp b/common/lib_tree_model_adapter.cpp
+index 198c72e3..be230382 100644
+--- a/common/lib_tree_model_adapter.cpp
++++ b/common/lib_tree_model_adapter.cpp
+@@ -904,6 +904,15 @@ const LIB_TREE_NODE* LIB_TREE_MODEL_ADAPTER::showResults()
+                 } );
+     }
+ 
++#ifdef __ANDROID__
++    // The common parts are there to be seen without opening anything
++    for( const std::unique_ptr<LIB_TREE_NODE>& child : m_tree.m_Children )
++    {
++        if( child->m_IsCommonGroup && !child->m_Children.empty() )
++            m_widget->ExpandAncestors( ToItem( child->m_Children.front().get() ) );
++    }
++#endif
++
+     // If still no matches expand a single library if there is only one
+     if( !firstMatch )
+     {
+diff --git a/common/widgets/lib_tree.cpp b/common/widgets/lib_tree.cpp
+index 15ea2623..2e200705 100644
+--- a/common/widgets/lib_tree.cpp
++++ b/common/widgets/lib_tree.cpp
+@@ -37,6 +37,8 @@
+ #include <wx/sizer.h>
+ #include <wx/srchctrl.h>
+ #include <wx/statline.h>
++#include <wx/time.h>
++#include <wx/timer.h>
+ #include <wx/popupwin.h>
+ 
+ #include <eda_doc.h>                    // for GetAssociatedDocument()
+@@ -260,28 +262,67 @@ LIB_TREE::LIB_TREE( wxWindow* aParent, const wxString& aRecentSearchesKey,
+ #ifdef __ANDROID__
+ void LIB_TREE::enableFingerScrolling()
+ {
+-    // A finger arrives as the left mouse button.  The list would treat a drag as the start of a
+-    // drag-and-drop, so turn a vertical drag into scrolling instead.  A plain tap still selects.
++    // A finger arrives as the left mouse button.  The list is only told about a press once it
++    // turns out to be a tap: selecting a row loads its previews, which is far too slow to do
++    // each time a finger lands to scroll.  A drag scrolls instead, and a flick coasts on.
+     struct DRAG
+     {
+-        int  startY = 0;
+-        int  startLine = 0;
+-        bool down = false;
+-        bool scrolling = false;
++        wxMouseEvent press;             ///< Held back until the finger lifts
++        wxTimer      coast;
++        wxLongLong   lastTime = 0;
++        int          startY = 0;
++        int          lastY = 0;
++        int          startLine = 0;
++        double       speed = 0;         ///< Lines per millisecond
++        double       coastLine = 0;
++        bool         down = false;
++        bool         scrolling = false;
++        bool         replaying = false;
+     };
+ 
+     auto      drag = std::make_shared<DRAG>();
++    DRAG*     state = drag.get();       // the timer must not own its owner
+     wxWindow* area = m_tree_ctrl->GetMainWindow();
+ 
+-    area->Bind( wxEVT_LEFT_DOWN,
++    drag->coast.Bind( wxEVT_TIMER,
++            [this, state]( wxTimerEvent& )
++            {
++                state->coastLine += state->speed * 16;
++                state->speed *= 0.93;
++
++                int line = std::max( 0, static_cast<int>( state->coastLine ) );
++                m_tree_ctrl->Scroll( -1, line );
++
++                // Stop when it has slowed to a crawl or run into either end
++                if( std::abs( state->speed ) < 0.002 || std::abs( m_tree_ctrl->GetViewStart().y - line ) > 1 )
++                    state->coast.Stop();
++            } );
++
++    auto press =
+             [this, area, drag]( wxMouseEvent& aEvent )
+             {
+-                drag->startY = area->ClientToScreen( aEvent.GetPosition() ).y;
++                if( drag->replaying )
++                {
++                    aEvent.Skip();
++                    return;
++                }
++
++                // A touch on a coasting list only stops it
++                bool wasCoasting = drag->coast.IsRunning();
++                drag->coast.Stop();
++
++                drag->press = aEvent;
++                drag->startY = drag->lastY = area->ClientToScreen( aEvent.GetPosition() ).y;
+                 drag->startLine = m_tree_ctrl->GetViewStart().y;
++                drag->lastTime = wxGetLocalTimeMillis();
++                drag->speed = 0;
+                 drag->down = true;
+-                drag->scrolling = false;
+-                aEvent.Skip();
+-            } );
++                drag->scrolling = wasCoasting;
++            };
++
++    // Two quick flicks arrive as a double click, which must not choose a part
++    area->Bind( wxEVT_LEFT_DOWN, press );
++    area->Bind( wxEVT_LEFT_DCLICK, press );
+ 
+     area->Bind( wxEVT_MOTION,
+             [this, area, drag]( wxMouseEvent& aEvent )
+@@ -292,10 +333,10 @@ void LIB_TREE::enableFingerScrolling()
+                     return;
+                 }
+ 
+-                int moved = area->ClientToScreen( aEvent.GetPosition() ).y - drag->startY;
++                int y = area->ClientToScreen( aEvent.GetPosition() ).y;
+ 
+                 // Ignore the wobble of a tap
+-                if( !drag->scrolling && std::abs( moved ) < FromDIP( 12 ) )
++                if( !drag->scrolling && std::abs( y - drag->startY ) < FromDIP( 12 ) )
+                     return;
+ 
+                 drag->scrolling = true;
+@@ -303,19 +344,52 @@ void LIB_TREE::enableFingerScrolling()
+                 int pixelsPerLine = 0;
+                 m_tree_ctrl->GetScrollPixelsPerUnit( nullptr, &pixelsPerLine );
+ 
+-                if( pixelsPerLine > 0 )
+-                    m_tree_ctrl->Scroll( -1, std::max( 0, drag->startLine - moved / pixelsPerLine ) );
++                if( pixelsPerLine <= 0 )
++                    return;
++
++                wxLongLong now = wxGetLocalTimeMillis();
++                long       elapsed = ( now - drag->lastTime ).ToLong();
++
++                if( elapsed > 0 )
++                {
++                    drag->speed = static_cast<double>( drag->lastY - y ) / pixelsPerLine / elapsed;
++                    drag->lastY = y;
++                    drag->lastTime = now;
++                }
++
++                m_tree_ctrl->Scroll( -1, std::max( 0, drag->startLine
++                                                           - ( y - drag->startY ) / pixelsPerLine ) );
+             } );
+ 
+     area->Bind( wxEVT_LEFT_UP,
+-            [drag]( wxMouseEvent& aEvent )
++            [this, area, drag]( wxMouseEvent& aEvent )
+             {
++                if( !drag->down )
++                {
++                    aEvent.Skip();
++                    return;
++                }
++
+                 drag->down = false;
+ 
+-                if( !drag->scrolling )
+-                    aEvent.Skip();
++                if( drag->scrolling )
++                {
++                    // Coast on after a flick, but not after the finger came to rest
++                    if( ( wxGetLocalTimeMillis() - drag->lastTime ).ToLong() < 100
++                            && std::abs( drag->speed ) > 0.004 )
++                    {
++                        drag->coastLine = m_tree_ctrl->GetViewStart().y;
++                        drag->coast.Start( 16 );
++                    }
+ 
+-                drag->scrolling = false;
++                    return;
++                }
++
++                // It was a tap, so let the list see the press now
++                drag->replaying = true;
++                area->GetEventHandler()->ProcessEvent( drag->press );
++                drag->replaying = false;
++                aEvent.Skip();
+             } );
+ }
+ #endif
+diff --git a/eeschema/widgets/panel_symbol_chooser.cpp b/eeschema/widgets/panel_symbol_chooser.cpp
+index 9e0bb625..9d2e22de 100644
+--- a/eeschema/widgets/panel_symbol_chooser.cpp
++++ b/eeschema/widgets/panel_symbol_chooser.cpp
+@@ -194,6 +194,17 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
+     std::vector<LIB_SYMBOL>     common_storage;
+     std::vector<LIB_TREE_ITEM*> common_list;
+ 
++    // Libraries load in the background, and a symbol can't be fetched from one that isn't
++    // ready yet, so load the few that are needed here now.
++    for( const PICKED_SYMBOL& pick : commonPicks )
++    {
++        wxString                  nickname = pick.LibId.GetLibNickname().wx_str();
++        std::optional<LIB_STATUS> status = libmgr->GetLibraryStatus( nickname );
++
++        if( !status || status->load_status != LOAD_STATUS::LOADED )
++            libmgr->LoadOne( nickname );
++    }
++
+     processList( commonPicks, common_storage, common_list );
+ 
+     adapter->DoAddLibrary( wxT( "-- Common --" ), wxEmptyString, common_list, false, true )
+-- 
+2.43.0
+
