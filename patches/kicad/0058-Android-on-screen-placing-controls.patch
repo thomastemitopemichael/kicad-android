@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 07:11:45 +0100
+Subject: [PATCH] Android: on-screen placing controls
+
+Arrows, Rotate, Cancel and Place here under the schematic and PCB editors, and
+keep a second finger from throwing the parts list about.
+---
+ common/eda_draw_frame.cpp   | 55 +++++++++++++++++++++++++++++++++++++
+ common/widgets/lib_tree.cpp | 10 +++++++
+ eeschema/sch_edit_frame.cpp |  4 +++
+ include/eda_draw_frame.h    | 12 ++++++++
+ pcbnew/pcb_edit_frame.cpp   |  4 +++
+ 5 files changed, 85 insertions(+)
+
+diff --git a/common/eda_draw_frame.cpp b/common/eda_draw_frame.cpp
+index fac5a6d8..f6952f66 100644
+--- a/common/eda_draw_frame.cpp
++++ b/common/eda_draw_frame.cpp
+@@ -70,6 +70,11 @@
+ #include <widgets/filedlg_hook_new_library.h>
+ #include <project.h>
+ #include <wx/event.h>
++#ifdef __ANDROID__
++#include <wx/button.h>
++#include <wx/panel.h>
++#include <wx/sizer.h>
++#endif
+ #include <widgets/ui_common.h>
+ #include <widgets/search_pane.h>
+ #include <wx/dirdlg.h>
+@@ -945,6 +950,56 @@ void EDA_DRAW_FRAME::UpdateMsgPanel()
+ }
+ 
+ 
++#ifdef __ANDROID__
++void EDA_DRAW_FRAME::addTouchBar( const TOOL_ACTION& aRotate )
++{
++    wxPanel*    bar = new wxPanel( this );
++    wxBoxSizer* sizer = new wxBoxSizer( wxHORIZONTAL );
++
++    auto add =
++            [&]( const wxString& aLabel, const TOOL_ACTION& aAction, int aWidth )
++            {
++                wxButton* button = new wxButton( bar, wxID_ANY, aLabel );
++                button->SetMinSize( FromDIP( wxSize( aWidth, 44 ) ) );
++
++                const TOOL_ACTION* action = &aAction;
++
++                button->Bind( wxEVT_BUTTON,
++                              [this, action]( wxCommandEvent& )
++                              {
++                                  if( m_toolManager )
++                                      m_toolManager->RunAction( *action );
++                              } );
++
++                sizer->Add( button, 0, wxALL, FromDIP( 3 ) );
++            };
++
++    sizer->AddStretchSpacer();
++    add( wxString::FromUTF8( "\u2190" ), ACTIONS::cursorLeft, 64 );
++    add( wxString::FromUTF8( "\u2191" ), ACTIONS::cursorUp, 64 );
++    add( wxString::FromUTF8( "\u2193" ), ACTIONS::cursorDown, 64 );
++    add( wxString::FromUTF8( "\u2192" ), ACTIONS::cursorRight, 64 );
++    sizer->AddSpacer( FromDIP( 20 ) );
++    add( _( "Rotate" ), aRotate, 96 );
++    add( _( "Cancel" ), ACTIONS::cancelInteractive, 96 );
++    add( _( "Place here" ), ACTIONS::cursorClick, 140 );
++    sizer->AddStretchSpacer();
++
++    bar->SetSizerAndFit( sizer );
++
++    m_auimgr.AddPane( bar, wxAuiPaneInfo()
++                                   .Name( wxS( "TouchBar" ) )
++                                   .Bottom()
++                                   .Layer( 5 )
++                                   .CaptionVisible( false )
++                                   .PaneBorder( false )
++                                   .Resizable( false )
++                                   .MinSize( -1, bar->GetBestSize().y )
++                                   .BestSize( bar->GetBestSize() ) );
++}
++#endif
++
++
+ void EDA_DRAW_FRAME::ActivateGalCanvas()
+ {
+     GetCanvas()->SetEvtHandlerEnabled( true );
+diff --git a/common/widgets/lib_tree.cpp b/common/widgets/lib_tree.cpp
+index 2e200705..d8c07096 100644
+--- a/common/widgets/lib_tree.cpp
++++ b/common/widgets/lib_tree.cpp
+@@ -341,6 +341,16 @@ void LIB_TREE::enableFingerScrolling()
+ 
+                 drag->scrolling = true;
+ 
++                // With a second finger down the position can leap from one to the other; carry
++                // on from the new place without moving the list
++                if( std::abs( y - drag->lastY ) > FromDIP( 150 ) )
++                {
++                    drag->startY += y - drag->lastY;
++                    drag->lastY = y;
++                    drag->speed = 0;
++                    return;
++                }
++
+                 int pixelsPerLine = 0;
+                 m_tree_ctrl->GetScrollPixelsPerUnit( nullptr, &pixelsPerLine );
+ 
+diff --git a/eeschema/sch_edit_frame.cpp b/eeschema/sch_edit_frame.cpp
+index cd745d76..3dc53039 100644
+--- a/eeschema/sch_edit_frame.cpp
++++ b/eeschema/sch_edit_frame.cpp
+@@ -255,6 +255,10 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
+     m_auimgr.AddPane( m_messagePanel, EDA_PANE().Messages().Name( wxS( "MsgPanel" ) )
+                       .Bottom().Layer( 6 ) );
+ 
++#ifdef __ANDROID__
++    addTouchBar( SCH_ACTIONS::rotateCCW );
++#endif
++
+     // Columns; layers 1 - 3
+     m_auimgr.AddPane( m_hierarchy, EDA_PANE().Palette().Name( SchematicHierarchyPaneName() )
+                       .Caption( _( "Schematic Hierarchy" ) )
+diff --git a/include/eda_draw_frame.h b/include/eda_draw_frame.h
+index 75d53acc..3b24aaf9 100644
+--- a/include/eda_draw_frame.h
++++ b/include/eda_draw_frame.h
+@@ -82,6 +82,9 @@ using KIGFX::RENDER_SETTINGS;
+  * The Eeschema, Pcbnew and GerbView main windows are just a few examples of classes
+  * derived from EDA_DRAW_FRAME.
+  */
++class TOOL_ACTION;
++
++
+ class EDA_DRAW_FRAME : public KIWAY_PLAYER
+ {
+ public:
+@@ -571,6 +574,15 @@ public:
+ 
+     DECLARE_EVENT_TABLE()
+ 
++protected:
++#ifdef __ANDROID__
++    /**
++     * Add a bar of large buttons for positioning with a finger: nudge the cursor one grid step,
++     * rotate, cancel, and click where the cursor is.
++     */
++    void addTouchBar( const TOOL_ACTION& aRotate );
++#endif
++
+ protected:
+     void configureToolbars() override;
+ 
+diff --git a/pcbnew/pcb_edit_frame.cpp b/pcbnew/pcb_edit_frame.cpp
+index 7324e1fe..27de3616 100644
+--- a/pcbnew/pcb_edit_frame.cpp
++++ b/pcbnew/pcb_edit_frame.cpp
+@@ -352,6 +352,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
+     m_auimgr.AddPane( m_messagePanel, EDA_PANE().Messages().Name( wxS( "MsgPanel" ) )
+                       .Bottom().Layer( 6 ) );
+ 
++#ifdef __ANDROID__
++    addTouchBar( PCB_ACTIONS::rotateCcw );
++#endif
++
+     // Columns; layers 1 - 3
+     m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( wxS( "LeftToolbar" ) )
+                       .Left().Layer( 3 ) );
+-- 
+2.43.0
+
