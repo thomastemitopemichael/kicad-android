@@ -208,8 +208,10 @@ grep -q 'ignoreAssetsPattern' "$OUT/build.gradle" || \
 grep -q 'ignoreAssetsPattern' "$OUT/build.gradle"
 
 # Integrated autorouter (Freerouting's core plus its driver; scripts/build-autorouter.sh)
-if [ "${KA_ROUTERS:-1}" != 0 ]; then
-    [ -f "$KA_ROOT/build/autorouter/autorouter.jar" ] || "$KA_ROOT/scripts/build-autorouter.sh"
+if [ "${KA_ROUTERS:-1}" != 0 ] && [ ! -f "$KA_ROOT/build/autorouter/autorouter.jar" ]; then
+    "$KA_ROOT/scripts/build-autorouter.sh"
+fi
+if [ -f "$KA_ROOT/build/autorouter/autorouter.jar" ]; then
     cp "$KA_ROOT/build/autorouter/autorouter.jar" "$OUT/libs/autorouter.jar"
 fi
 

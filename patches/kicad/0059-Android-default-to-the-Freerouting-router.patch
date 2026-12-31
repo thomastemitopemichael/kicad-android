@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 07:11:45 +0100
+Subject: [PATCH] Android: default to Freerouting, the router this build
+ includes
+
+---
+ pcbnew/autoroute/autoroute_job.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/pcbnew/autoroute/autoroute_job.h b/pcbnew/autoroute/autoroute_job.h
+index a9debe37..bf290687 100644
+--- a/pcbnew/autoroute/autoroute_job.h
++++ b/pcbnew/autoroute/autoroute_job.h
+@@ -67,7 +67,11 @@ struct AR_PLANE
+  */
+ struct AUTOROUTE_SETTINGS
+ {
++#ifdef __ANDROID__
++    AR_ROUTER router = AR_ROUTER::FREEROUTING;  ///< The only router in this build
++#else
+     AR_ROUTER router = AR_ROUTER::KRT;
++#endif
+     AR_TASK   task = AR_TASK::ROUTE;
+ 
+     // Route
+-- 
+2.43.0
+

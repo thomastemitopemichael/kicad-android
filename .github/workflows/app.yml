@@ -155,6 +155,24 @@ jobs:
         if: always()
         run: ccache --show-stats --verbose
 
+      # Freerouting's core needs a newer Java than the rest of the build.  It is optional: if it
+      # fails, the app is still packaged, just without Route > Autoroute being able to run.
+      - uses: actions/setup-java@v4
+        id: java25
+        continue-on-error: true
+        with: { distribution: temurin, java-version: "25" }
+
+      - name: Build the autorouter (Freerouting)
+        continue-on-error: true
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@localhost
+          KA_JAVA_HOME="${{ steps.java25.outputs.path }}" scripts/build-autorouter.sh
+
+      # Put Java 17 back for packaging
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+
       - name: Package APK
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
