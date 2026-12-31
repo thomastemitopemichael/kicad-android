@@ -1,0 +1,392 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 08:37:04 +0100
+Subject: [PATCH] Android: read only the everyday symbol libraries unless
+ asked, and add a joystick
+
+---
+ common/eda_draw_frame.cpp                     | 146 +++++++++++++++++-
+ common/libraries/library_manager.cpp          |   2 +-
+ eeschema/dialogs/dialog_symbol_chooser.cpp    |  16 ++
+ eeschema/erc/erc.cpp                          |   5 +
+ eeschema/libraries/symbol_library_adapter.cpp |  64 ++++++++
+ eeschema/libraries/symbol_library_adapter.h   |   8 +
+ eeschema/symbol_tree_model_adapter.cpp        |   2 +-
+ include/libraries/library_manager.h           |   3 +
+ 8 files changed, 239 insertions(+), 7 deletions(-)
+
+diff --git a/common/eda_draw_frame.cpp b/common/eda_draw_frame.cpp
+index 63c0d629..80edfba1 100644
+--- a/common/eda_draw_frame.cpp
++++ b/common/eda_draw_frame.cpp
+@@ -75,7 +75,12 @@
+ #include <tool/action_manager.h>
+ #include <wx/button.h>
+ #include <wx/checkbox.h>
++#include <wx/dcclient.h>
+ #include <wx/dialog.h>
++#include <wx/settings.h>
++#include <wx/timer.h>
++#include <cmath>
++#include <functional>
+ #include <wx/ffile.h>
+ #include <wx/stattext.h>
+ #include <wx/panel.h>
+@@ -957,6 +962,134 @@ void EDA_DRAW_FRAME::UpdateMsgPanel()
+ 
+ 
+ #ifdef __ANDROID__
++namespace
++{
++/**
++ * A thumb pad that moves the cursor.  A tap moves one grid step towards the side tapped; holding
++ * keeps moving, faster the further the finger is from the middle.
++ */
++class TOUCH_JOYSTICK : public wxPanel
++{
++public:
++    TOUCH_JOYSTICK( wxWindow* aParent, std::function<void( const TOOL_ACTION& )> aRun ) :
++            wxPanel( aParent ),
++            m_run( std::move( aRun ) ),
++            m_timer( this )
++    {
++        SetMinSize( FromDIP( wxSize( 110, 110 ) ) );
++
++        Bind( wxEVT_PAINT, &TOUCH_JOYSTICK::onPaint, this );
++
++        Bind( wxEVT_LEFT_DOWN,
++              [this]( wxMouseEvent& aEvent )
++              {
++                  if( !HasCapture() )
++                      CaptureMouse();
++
++                  moveKnob( aEvent.GetPosition() );
++                  step();
++                  m_timer.StartOnce( 350 );
++              } );
++
++        Bind( wxEVT_MOTION,
++              [this]( wxMouseEvent& aEvent )
++              {
++                  if( HasCapture() )
++                      moveKnob( aEvent.GetPosition() );
++              } );
++
++        Bind( wxEVT_LEFT_UP,
++              [this]( wxMouseEvent& )
++              {
++                  if( HasCapture() )
++                      ReleaseMouse();
++
++                  release();
++              } );
++
++        Bind( wxEVT_MOUSE_CAPTURE_LOST,
++              [this]( wxMouseCaptureLostEvent& )
++              {
++                  release();
++              } );
++
++        Bind( wxEVT_TIMER,
++              [this]( wxTimerEvent& )
++              {
++                  step();
++
++                  // 250 ms between steps near the middle, down to 50 ms at the rim
++                  m_timer.StartOnce( 250 - static_cast<int>( 200 * std::hypot( m_x, m_y ) ) );
++              } );
++    }
++
++private:
++    int radius() const { return std::min( GetClientSize().x, GetClientSize().y ) / 2 - 2; }
++
++    void moveKnob( const wxPoint& aPos )
++    {
++        const double r = std::max( 1, radius() );
++
++        m_x = ( aPos.x - GetClientSize().x / 2 ) / r;
++        m_y = ( aPos.y - GetClientSize().y / 2 ) / r;
++
++        const double length = std::hypot( m_x, m_y );
++
++        if( length > 1.0 )
++        {
++            m_x /= length;
++            m_y /= length;
++        }
++
++        Refresh();
++    }
++
++    void release()
++    {
++        m_timer.Stop();
++        m_x = 0;
++        m_y = 0;
++        Refresh();
++    }
++
++    void step()
++    {
++        const double length = std::hypot( m_x, m_y );
++
++        // A finger resting in the middle does nothing
++        if( length < 0.2 )
++            return;
++
++        // Within about 22 degrees of an axis only that axis moves; in between, both do
++        if( std::abs( m_x ) > 0.38 * length )
++            m_run( m_x < 0 ? ACTIONS::cursorLeft : ACTIONS::cursorRight );
++
++        if( std::abs( m_y ) > 0.38 * length )
++            m_run( m_y < 0 ? ACTIONS::cursorUp : ACTIONS::cursorDown );
++    }
++
++    void onPaint( wxPaintEvent& )
++    {
++        wxPaintDC     dc( this );
++        const wxPoint mid( GetClientSize().x / 2, GetClientSize().y / 2 );
++        const int     r = radius();
++
++        dc.SetPen( wxPen( wxSystemSettings::GetColour( wxSYS_COLOUR_BTNTEXT ), 2 ) );
++        dc.SetBrush( wxBrush( wxSystemSettings::GetColour( wxSYS_COLOUR_BTNFACE ) ) );
++        dc.DrawCircle( mid, r );
++
++        dc.SetBrush( wxBrush( wxSystemSettings::GetColour( wxSYS_COLOUR_HIGHLIGHT ) ) );
++        dc.DrawCircle( mid + wxPoint( wxRound( m_x * r * 0.6 ), wxRound( m_y * r * 0.6 ) ), r / 3 );
++    }
++
++    std::function<void( const TOOL_ACTION& )> m_run;
++    wxTimer                                   m_timer;
++    double                                    m_x = 0;
++    double                                    m_y = 0;
++};
++} // namespace
++
++
+ void EDA_DRAW_FRAME::addTouchBar( const TOOL_ACTION& aRotate )
+ {
+     // One of the extra buttons the user can switch on.  An empty action name means that the
+@@ -1015,7 +1148,7 @@ void EDA_DRAW_FRAME::addTouchBar( const TOOL_ACTION& aRotate )
+                                   } );
+                 }
+ 
+-                aRow->Add( button, 0, wxALL, FromDIP( 3 ) );
++                aRow->Add( button, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP( 3 ) );
+                 return button;
+             };
+ 
+@@ -1059,10 +1192,13 @@ void EDA_DRAW_FRAME::addTouchBar( const TOOL_ACTION& aRotate )
+             };
+ 
+     mainRow->AddStretchSpacer();
+-    add( mainRow, wxString::FromUTF8( "\u2190" ), &ACTIONS::cursorLeft, 64 );
+-    add( mainRow, wxString::FromUTF8( "\u2191" ), &ACTIONS::cursorUp, 64 );
+-    add( mainRow, wxString::FromUTF8( "\u2193" ), &ACTIONS::cursorDown, 64 );
+-    add( mainRow, wxString::FromUTF8( "\u2192" ), &ACTIONS::cursorRight, 64 );
++    mainRow->Add( new TOUCH_JOYSTICK( bar,
++                                      [this]( const TOOL_ACTION& aAction )
++                                      {
++                                          if( m_toolManager )
++                                              m_toolManager->RunAction( aAction );
++                                      } ),
++                  0, wxALL, FromDIP( 3 ) );
+     mainRow->AddSpacer( FromDIP( 20 ) );
+     add( mainRow, _( "Rotate" ), &aRotate, 96 );
+     add( mainRow, _( "Cancel" ), &ACTIONS::cancelInteractive, 96 );
+diff --git a/common/libraries/library_manager.cpp b/common/libraries/library_manager.cpp
+index 040079a1..bb145b6e 100644
+--- a/common/libraries/library_manager.cpp
++++ b/common/libraries/library_manager.cpp
+@@ -2086,7 +2086,7 @@ void LIBRARY_MANAGER_ADAPTER::asyncLoadLocked()
+ 
+         // Disabled libraries must never be contacted; skipping here keeps a broken or slow
+         // backend (e.g. an unreachable HTTP library) from blocking startup loads
+-        if( row->Disabled() )
++        if( row->Disabled() || SkipInBackground( row ) )
+         {
+             m_loadTotal.fetch_sub( 1 );
+             continue;
+diff --git a/eeschema/dialogs/dialog_symbol_chooser.cpp b/eeschema/dialogs/dialog_symbol_chooser.cpp
+index 4236bcc9..388eefd9 100644
+--- a/eeschema/dialogs/dialog_symbol_chooser.cpp
++++ b/eeschema/dialogs/dialog_symbol_chooser.cpp
+@@ -29,6 +29,9 @@
+ #include <widgets/footprint_select_widget.h>
+ #include <widgets/symbol_preview_widget.h>
+ 
++#include <libraries/symbol_library_adapter.h>
++#include <project_sch.h>
++#include <sch_base_frame.h>
+ #include <wx/button.h>
+ #include <wx/checkbox.h>
+ #include <wx/sizer.h>
+@@ -98,6 +101,19 @@ DIALOG_SYMBOL_CHOOSER::DIALOG_SYMBOL_CHOOSER( SCH_BASE_FRAME* aParent, const LIB
+     m_sizeChoice = new wxChoice( this, wxID_ANY, wxDefaultPosition, FromDIP( wxSize( 200, 48 ) ), sizes );
+     m_sizeChoice->SetSelection( 0 );
+     buttonsSizer->Add( m_sizeChoice, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 8 );
++
++    wxCheckBox* allParts = new wxCheckBox( this, wxID_ANY, _( "All parts (reopen to apply)" ) );
++    allParts->SetMinSize( FromDIP( wxSize( -1, 48 ) ) );
++    allParts->SetValue( SYMBOL_LIBRARY_ADAPTER::GetAllParts() );
++    allParts->Bind( wxEVT_CHECKBOX,
++                    [aParent]( wxCommandEvent& aEvent )
++                    {
++                        SYMBOL_LIBRARY_ADAPTER::SetAllParts( aEvent.IsChecked() );
++
++                        if( aEvent.IsChecked() )
++                            PROJECT_SCH::SymbolLibAdapter( &aParent->Prj() )->AsyncLoad();
++                    } );
++    buttonsSizer->Add( allParts, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 12 );
+ #endif
+ 
+     sdbSizer->AddButton( okButton );
+diff --git a/eeschema/erc/erc.cpp b/eeschema/erc/erc.cpp
+index cf4a72e8..ea23aa4e 100644
+--- a/eeschema/erc/erc.cpp
++++ b/eeschema/erc/erc.cpp
+@@ -2963,6 +2963,11 @@ int ERC_TESTER::TestLibSymbolIssues()
+                     return issues;
+                 }
+ 
++#ifdef __ANDROID__
++                if( !adapter->IsLibraryLoaded( libName ) )
++                    adapter->LoadOne( libName );
++
++#endif
+                 if( !adapter->IsLibraryLoaded( libName ) )
+                 {
+                     if( m_settings.IsTestEnabled( ERCE_LIB_SYMBOL_ISSUES ) )
+diff --git a/eeschema/libraries/symbol_library_adapter.cpp b/eeschema/libraries/symbol_library_adapter.cpp
+index 53a57eca..bd5dd4ad 100644
+--- a/eeschema/libraries/symbol_library_adapter.cpp
++++ b/eeschema/libraries/symbol_library_adapter.cpp
+@@ -18,6 +18,9 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <paths.h>
++#include <wx/file.h>
++#include <wx/filefn.h>
+ #include <magic_enum.hpp>
+ #include <chrono>
+ #include <memory>
+@@ -270,8 +273,69 @@ std::vector<wxString> SYMBOL_LIBRARY_ADAPTER::GetSymbolNames( const wxString& aN
+ }
+ 
+ 
++#ifdef __ANDROID__
++static wxString allPartsMarker()
++{
++    return PATHS::GetUserSettingsPath() + wxS( "/all_symbol_libraries" );
++}
++
++
++bool SYMBOL_LIBRARY_ADAPTER::GetAllParts()
++{
++    return wxFileExists( allPartsMarker() );
++}
++
++
++void SYMBOL_LIBRARY_ADAPTER::SetAllParts( bool aAll )
++{
++    if( aAll )
++        wxFile().Create( allPartsMarker(), true );
++    else if( wxFileExists( allPartsMarker() ) )
++        wxRemoveFile( allPartsMarker() );
++}
++
++
++bool SYMBOL_LIBRARY_ADAPTER::SkipInBackground( const LIBRARY_TABLE_ROW* aRow ) const
++{
++    static const char* const essential[] = {
++        "4xxx", "74xx", "Amplifier_Operational", "Comparator", "Connector", "Connector_Generic",
++        "Device", "Diode", "Driver_Motor", "Interface_USB", "Jumper", "LED", "MCU_Microchip_ATmega",
++        "MCU_Module", "Mechanical", "power", "Regulator_Linear", "Regulator_Switching", "Relay",
++        "Sensor_Temperature", "Simulation_SPICE", "Switch", "Timer", "Transistor_BJT",
++        "Transistor_FET" };
++
++    // The user's own and project libraries are always read
++    if( aRow->Scope() != LIBRARY_TABLE_SCOPE::GLOBAL || !aRow->URI().Contains( wxS( "SYMBOL_DIR}" ) )
++        || GetAllParts() )
++    {
++        return false;
++    }
++
++    for( const char* name : essential )
++    {
++        if( aRow->Nickname() == wxString::FromAscii( name ) )
++            return false;
++    }
++
++    return true;
++}
++#endif
++
++
+ LIB_SYMBOL* SYMBOL_LIBRARY_ADAPTER::LoadSymbol( const wxString& aNickname, const wxString& aName )
+ {
++#ifdef __ANDROID__
++    // A schematic may use a part from a library that was left unread
++    if( !fetchIfLoaded( aNickname ) )
++    {
++        std::optional<const LIBRARY_TABLE_ROW*> row =
++                m_manager.GetRow( LIBRARY_TABLE_TYPE::SYMBOL, aNickname );
++
++        if( row && SkipInBackground( *row ) )
++            LoadOne( aNickname );
++    }
++
++#endif
+     if( std::optional<const LIB_DATA*> lib = fetchIfLoaded( aNickname ) )
+     {
+         std::lock_guard pluginGuard( pluginMutex( aNickname ) );
+diff --git a/eeschema/libraries/symbol_library_adapter.h b/eeschema/libraries/symbol_library_adapter.h
+index a8d11b60..a62374af 100644
+--- a/eeschema/libraries/symbol_library_adapter.h
++++ b/eeschema/libraries/symbol_library_adapter.h
+@@ -69,6 +69,14 @@ public:
+ 
+     std::optional<LIB_STATUS> CheckLibrary( LIB_DATA* aLib ) override;
+ 
++#ifdef __ANDROID__
++    /// With "All parts" off, only the everyday stock libraries are read in advance
++    bool SkipInBackground( const LIBRARY_TABLE_ROW* aRow ) const override;
++
++    static bool GetAllParts();
++    static void SetAllParts( bool aAll );
++#endif
++
+     /// Loads or reloads the given library, if it exists
+     std::optional<LIB_STATUS> LoadOne( const wxString& aNickname );
+ 
+diff --git a/eeschema/symbol_tree_model_adapter.cpp b/eeschema/symbol_tree_model_adapter.cpp
+index 55ae0e45..41864ae6 100644
+--- a/eeschema/symbol_tree_model_adapter.cpp
++++ b/eeschema/symbol_tree_model_adapter.cpp
+@@ -122,7 +122,7 @@ void SYMBOL_TREE_MODEL_ADAPTER::AddLibraries( SCH_BASE_FRAME* aFrame )
+     {
+         for( const LIBRARY_TABLE_ROW* row : manager.Rows( LIBRARY_TABLE_TYPE::SYMBOL ) )
+         {
+-            if( row->Disabled() || row->Hidden() )
++            if( row->Disabled() || row->Hidden() || m_adapter->SkipInBackground( row ) )
+                 continue;
+ 
+             toLoad.emplace_back( row->Nickname() );
+diff --git a/include/libraries/library_manager.h b/include/libraries/library_manager.h
+index d10d26cf..bf0d2507 100644
+--- a/include/libraries/library_manager.h
++++ b/include/libraries/library_manager.h
+@@ -159,6 +159,9 @@ public:
+     /// Loads all available libraries for this adapter type in the background
+     void AsyncLoad();
+ 
++    /// True for a library that is left unread until something asks for it, to save time and memory
++    virtual bool SkipInBackground( const LIBRARY_TABLE_ROW* aRow ) const { return false; }
++
+     virtual std::optional<LIB_STATUS> LoadOne( LIB_DATA* aLib ) = 0;
+ 
+     /// Validates that a library is loadable.  May not necessarily load the library!
+-- 
+2.43.0
+
