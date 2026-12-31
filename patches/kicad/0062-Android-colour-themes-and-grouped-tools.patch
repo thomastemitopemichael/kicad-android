@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 12:25:29 +0100
+Subject: [PATCH] Android: colour theme picker and toolbars grouped by task
+
+---
+ eeschema/sch_base_frame.cpp            | 19 ++++++++++++
+ eeschema/toolbars_sch_editor.cpp       | 14 ++++++++-
+ kicad/dialogs/panel_kicad_launcher.cpp | 34 ++++++++++++++++++++++
+ libs/kiplatform/os/android/app.cpp     | 40 ++++++++++++++++++++++----
+ pcbnew/toolbars_pcb_editor.cpp         | 14 ++++++++-
+ 5 files changed, 114 insertions(+), 7 deletions(-)
+
+diff --git a/eeschema/sch_base_frame.cpp b/eeschema/sch_base_frame.cpp
+index 91a3a79d..a7e1db25 100644
+--- a/eeschema/sch_base_frame.cpp
++++ b/eeschema/sch_base_frame.cpp
+@@ -18,6 +18,9 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <wx/ffile.h>
++#include <wx/filefn.h>
++#include <wx/utils.h>
+ #include <algorithm>
+ #include <advanced_config.h>
+ #include <base_units.h>
+@@ -633,6 +636,22 @@ COLOR_SETTINGS* SCH_BASE_FRAME::GetColorSettings( bool aForceRefresh ) const
+             }
+         }
+ 
++#ifdef __ANDROID__
++        // The built-in default is dark here, which doesn't go with the light theme
++        if( colorTheme == COLOR_SETTINGS::COLOR_BUILTIN_DEFAULT )
++        {
++            wxString path = wxGetHomeDir() + wxS( "/.kicad_theme" );
++            wxString theme;
++            wxFFile  file;
++
++            if( wxFileExists( path ) && file.Open( path, wxS( "rb" ) ) && file.ReadAll( &theme )
++                && theme == wxS( "light" ) )
++            {
++                colorTheme = COLOR_SETTINGS::COLOR_BUILTIN_CLASSIC;
++            }
++        }
++
++#endif
+         const_cast<SCH_BASE_FRAME*>( this )->m_colorSettings = ::GetColorSettings( colorTheme );
+     }
+ 
+diff --git a/eeschema/toolbars_sch_editor.cpp b/eeschema/toolbars_sch_editor.cpp
+index 6b0d8023..7807d905 100644
+--- a/eeschema/toolbars_sch_editor.cpp
++++ b/eeschema/toolbars_sch_editor.cpp
+@@ -70,17 +70,29 @@ std::optional<TOOLBAR_CONFIGURATION> SCH_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
+ 
+     if( aToolbar == TOOLBAR_LOC::RIGHT )
+     {
++        // Grouped by task: select, place parts, wire, edit.  Hold "more" tools for the rest
+         config.AppendAction( ACTIONS::selectSetRect )
++              .AppendSeparator()
+               .AppendAction( SCH_ACTIONS::placeSymbol )
+               .AppendAction( SCH_ACTIONS::placePower )
++              .AppendSeparator()
+               .AppendAction( SCH_ACTIONS::drawWire )
+               .AppendAction( SCH_ACTIONS::placeJunction )
+               .AppendAction( SCH_ACTIONS::placeNoConnect )
+               .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Labels" ) )
+                             .AddAction( SCH_ACTIONS::placeLabel )
+                             .AddAction( SCH_ACTIONS::placeGlobalLabel ) )
++              .AppendSeparator()
+               .AppendAction( SCH_ACTIONS::placeSchematicText )
+-              .AppendAction( ACTIONS::deleteTool );
++              .AppendAction( ACTIONS::deleteTool )
++              .AppendSeparator()
++              .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "More" ) )
++                            .AddAction( SCH_ACTIONS::highlightNetTool )
++                            .AddAction( SCH_ACTIONS::drawBus )
++                            .AddAction( SCH_ACTIONS::placeBusWireEntry )
++                            .AddAction( SCH_ACTIONS::drawSheet )
++                            .AddAction( SCH_ACTIONS::drawRectangle )
++                            .AddAction( SCH_ACTIONS::drawLines ) );
+         return config;
+     }
+ #endif
+diff --git a/kicad/dialogs/panel_kicad_launcher.cpp b/kicad/dialogs/panel_kicad_launcher.cpp
+index 0cddc392..da0cbc31 100644
+--- a/kicad/dialogs/panel_kicad_launcher.cpp
++++ b/kicad/dialogs/panel_kicad_launcher.cpp
+@@ -30,6 +30,10 @@
+ #ifdef __ANDROID__
+ #include <file_history.h>
+ #include <wx/button.h>
++#include <wx/choicdlg.h>
++#include <wx/ffile.h>
++#include <wx/msgdlg.h>
++#include <wx/utils.h>
+ #include <wx/filename.h>
+ #include <project.h>
+ #endif
+@@ -298,6 +302,36 @@ void PANEL_KICAD_LAUNCHER::createHomeScreen()
+     tools->Add( actionButton( KICAD_MANAGER_ACTIONS::showCalculator, _( "Calculator" ), 52 ), 0, wxEXPAND );
+     start->Add( tools, 0, wxEXPAND, 0 );
+ 
++    wxButton* themeButton = button( _( "Colour theme" ), 52 );
++    themeButton->Bind(
++            wxEVT_BUTTON,
++            [this]( wxCommandEvent& )
++            {
++                // In the order of the list
++                static const char* const names[] = { "blue", "black", "light" };
++
++                wxArrayString choices;
++                choices.Add( _( "Dark blue" ) );
++                choices.Add( _( "Black (high contrast)" ) );
++                choices.Add( _( "Light" ) );
++
++                int pick = wxGetSingleChoiceIndex( _( "Pick a theme" ), _( "Colour theme" ),
++                                                   choices, this );
++
++                if( pick < 0 )
++                    return;
++
++                wxFFile file( wxGetHomeDir() + wxS( "/.kicad_theme" ), wxS( "wb" ) );
++
++                if( !file.IsOpened() || !file.Write( wxString::FromAscii( names[pick] ) ) )
++                    return;
++
++                file.Close();
++                wxMessageBox( _( "Close KiCad completely and open it again to see the new theme." ),
++                              _( "Colour theme" ), wxOK, this );
++            } );
++    start->Add( themeButton, 0, wxEXPAND | wxTOP, FromDIP( 10 ) );
++
+     wxString current = m_frame->Prj().GetProjectName();
+ 
+     if( !current.IsEmpty() )
+diff --git a/libs/kiplatform/os/android/app.cpp b/libs/kiplatform/os/android/app.cpp
+index 20de618c..5e6fb56b 100644
+--- a/libs/kiplatform/os/android/app.cpp
++++ b/libs/kiplatform/os/android/app.cpp
+@@ -26,24 +26,54 @@
+ #include <wx/string.h>
+ 
+ #include <QApplication>
++#include <QFile>
+ #include <QPalette>
+ #include <QStyleFactory>
+ #include <QStyleHints>
+ #include <QWidget>
+ 
+ 
+-static void applyDarkTheme()
++static void applyTheme()
+ {
+     if( !qobject_cast<QApplication*>( QCoreApplication::instance() ) )
+         return;
+ 
+-    QGuiApplication::styleHints()->setColorScheme( Qt::ColorScheme::Dark );
++    // Chosen on the home screen: "black", "light", or nothing for dark blue
++    QFile      file( QString::fromLocal8Bit( qgetenv( "HOME" ) ) + QStringLiteral( "/.kicad_theme" ) );
++    QByteArray theme;
++
++    if( file.open( QIODevice::ReadOnly ) )
++        theme = file.readAll().trimmed();
++
++    const bool light = theme == "light";
++
++    QGuiApplication::styleHints()->setColorScheme( light ? Qt::ColorScheme::Light
++                                                         : Qt::ColorScheme::Dark );
+ 
+     // The platform style ignores most of a palette, Fusion follows it
+     QApplication::setStyle( QStyleFactory::create( QStringLiteral( "Fusion" ) ) );
+ 
+-    const QColor window( 32, 36, 43 ), base( 24, 28, 34 ), button( 45, 51, 61 );
+-    const QColor text( 232, 234, 237 ), dim( 128, 134, 144 ), accent( 61, 139, 253 );
++    QColor window( 32, 36, 43 ), base( 24, 28, 34 ), button( 45, 51, 61 );
++    QColor text( 232, 234, 237 ), dim( 128, 134, 144 ), accent( 61, 139, 253 );
++
++    if( theme == "black" )
++    {
++        window = QColor( 0, 0, 0 );
++        base = QColor( 0, 0, 0 );
++        button = QColor( 38, 38, 38 );
++        text = QColor( 255, 255, 255 );
++        dim = QColor( 140, 140, 140 );
++        accent = QColor( 0, 120, 255 );
++    }
++    else if( light )
++    {
++        window = QColor( 240, 242, 245 );
++        base = QColor( 255, 255, 255 );
++        button = QColor( 225, 229, 235 );
++        text = QColor( 24, 28, 34 );
++        dim = QColor( 130, 136, 146 );
++        accent = QColor( 26, 103, 210 );
++    }
+ 
+     QPalette palette;
+     palette.setColor( QPalette::Window, window );
+@@ -69,7 +99,7 @@ static void applyDarkTheme()
+ 
+ bool KIPLATFORM::APP::Init()
+ {
+-    applyDarkTheme();
++    applyTheme();
+     return true;
+ }
+ 
+diff --git a/pcbnew/toolbars_pcb_editor.cpp b/pcbnew/toolbars_pcb_editor.cpp
+index ca7c2e64..2a1869ad 100644
+--- a/pcbnew/toolbars_pcb_editor.cpp
++++ b/pcbnew/toolbars_pcb_editor.cpp
+@@ -155,17 +155,29 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
+ 
+     if( aToolbar == TOOLBAR_LOC::RIGHT )
+     {
++        // Grouped by task: select, place parts, route, zones, draw, edit
+         config.AppendAction( ACTIONS::selectSetRect )
++              .AppendSeparator()
+               .AppendAction( PCB_ACTIONS::placeFootprint )
++              .AppendSeparator()
+               .AppendAction( PCB_ACTIONS::routeSingleTrack )
+               .AppendAction( PCB_ACTIONS::drawVia )
++              .AppendSeparator()
+               .AppendAction( PCB_ACTIONS::drawZone )
+               .AppendAction( PCB_ACTIONS::zoneFillAll )
++              .AppendSeparator()
+               .AppendAction( PCB_ACTIONS::drawLine )
+               .AppendAction( PCB_ACTIONS::drawRectangle )
+               .AppendAction( PCB_ACTIONS::placeText )
++              .AppendSeparator()
+               .AppendAction( ACTIONS::measureTool )
+-              .AppendAction( ACTIONS::deleteTool );
++              .AppendAction( ACTIONS::deleteTool )
++              .AppendSeparator()
++              .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "More" ) )
++                            .AddAction( PCB_ACTIONS::drawCircle )
++                            .AddAction( PCB_ACTIONS::drawArc )
++                            .AddAction( PCB_ACTIONS::drawPolygon )
++                            .AddAction( PCB_ACTIONS::drawRuleArea ) );
+         return config;
+     }
+ #endif
+-- 
+2.43.0
+
